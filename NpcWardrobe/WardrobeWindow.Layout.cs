@@ -259,6 +259,10 @@ sealed partial class WardrobeWindow
         int upgrade = grade == 5 ? 0 : record.Ints.GetValueOrDefault("armour upgrade chance", 5);
         Line("Clothing quality");
         Line($"  {Quality.ClothingGrades[grade]}" + (upgrade > 0 ? $", {upgrade}% {Quality.ClothingGrades[grade + 1]}" : ""));
+        var own = Quality.OwnWeaponChances(data, selected);
+        if (own.Any(c => c > 0)) Line("Weapon quality");
+        for (int i = 0; i < own.Length; i++)
+            if (own[i] > 0) Line($"  {Quality.WeaponGrades[i]}: {own[i] * 100:0.#}%");
         foreach (var (name, items) in Grouped(gear.Clothing, gear.Weapons, x => x.Item))
         {
             Line(name);
@@ -361,7 +365,7 @@ sealed partial class WardrobeWindow
         w.Add(Label("nw.qualityTitle", "QUALITY", left.X, ToolbarY, left.Width - 90));
         w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
         w.Add(Label("nw.qualityHelp1", "Chance of each quality, in %. Rolled for each piece.", left.X, 70, left.Width));
-        w.Add(Label("nw.qualityHelp2", "Empty: the game's own quality.", left.X, 92, left.Width));
+        w.Add(Label("nw.qualityHelp2", "Empty: the NPC's own quality (see ORIGINAL).", left.X, 92, left.Width));
 
         int y = 126;
         foreach (var (key, title, chances, grades) in new[]

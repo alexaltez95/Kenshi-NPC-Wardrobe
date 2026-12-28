@@ -35,6 +35,35 @@ static class Quality
         }
         return last;
     }
+
+    // The chance of each weapon grade the game itself gives an NPC, adding up to 1. It comes from the NPC's own
+    // manufacturers ("weapon level") and their models, so it also applies to weapons assigned without a quality.
+    public static float[] OwnWeaponChances(GameDatabase data, GameRecord npc)
+    {
+        var chances = new float[WeaponGrades.Length];
+        var levels = npc.GetReferences("weapon level");
+        // A weight of 0 counts as 100. An NPC without manufacturers uses "Ancient".
+        var makers = (levels.Count == 0
+                ? new[] { (Record: data.Find("917-gamedata.base"), Weight: 100) }
+                : levels.Select(r => (Record: data.Find(r.TargetStringId), Weight: Weight(r.Values.Value0))))
+            .Where(m => m.Record is not null && m.Weight > 0).ToList();
+        foreach (var (maker, weight) in makers)
+        {
+            float share = weight / (float)makers.Sum(m => m.Weight);
+            var models = maker!.GetReferences("weapon models")
+                .Where(r => data.Find(r.TargetStringId) is not null)
+                .Select(r => (Level: r.Values.Value0, Weight: Weight(r.Values.Value1))).Where(m => m.Weight > 0).ToList();
+            if (models.Count == 0) models.Add((0, 100));
+            foreach (var model in models)
+            {
+                int level = model.Level != 0 ? model.Level : CharacterGenerator.FallbackWeaponMaker(data, maker).Level;
+                chances[ShopQuality.WeaponGrade(level)] += share * model.Weight / models.Sum(m => m.Weight);
+            }
+        }
+        return chances;
+
+        static int Weight(int value) => value == 0 ? 100 : value;
+    }
 }
 
 // Rolls the quality of what assigned NPCs wear when they spawn. The game's records only hold one grade
