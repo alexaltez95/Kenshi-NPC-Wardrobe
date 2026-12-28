@@ -159,9 +159,9 @@ sealed partial class WardrobeWindow
             return window;
         }
 
-        var draft = Current(selected.StringId);
+        var draft = Shown;
         int span = width - Margin - original.X;
-        w.Add(Label("nw.name", Fit($"{selected.Name}   [{selected.StringId}]", span - 90), original.X, 8, span - 90));
+        w.Add(Label("nw.name", Fit((sketch is null ? "" : "Outfit shown on: ") + $"{selected.Name}   [{selected.StringId}]", span - 90), original.X, 8, span - 90));
 
         // The toolbar shares the width of the last three columns.
         var tools = new (string Id, string Text, string Action)[]
@@ -171,10 +171,13 @@ sealed partial class WardrobeWindow
             ("nw.addC", "Add clothing", addClothing), ("nw.addW", "Add weapon", addWeapon),
             ("nw.quality", "Quality", editQuality), ("nw.outfits", "Outfits", editOutfits), ("nw.save", "Save", save)
         };
+        if (sketch is not null) // an outfit has no NPC options
+            tools = tools.Where(t => t.Id is not ("nw.enabled" or "nw.outfits" or "nw.save"))
+                .Append(("nw.saveEdit", "Save outfit", saveOutfit)).Append(("nw.cancelEdit", "Cancel edit", cancelEdit)).ToArray();
         int each = (span - 8 * (tools.Length - 1)) / tools.Length;
         for (int i = 0; i < tools.Length; i++)
             w.Add(Button(tools[i].Id, tools[i].Text, tools[i].Action, original.X + i * (each + 8), ToolbarY, each, "", centeredStyle));
-        bool others = drafts.Keys.Any(id => id != selected.StringId); // unsaved changes that Save would leave out
+        bool others = sketch is null && drafts.Keys.Any(id => id != selected.StringId); // unsaved changes that Save would leave out
         w.Add(Label("nw.status", status, original.X, 70, others ? span - 148 : span));
         if (others)
             w.Add(Button("nw.saveAll", $"Save all ({drafts.Count})", saveAll, original.X + span - 140, 70, 140, "", centeredStyle));
@@ -281,16 +284,18 @@ sealed partial class WardrobeWindow
     // Clicking a piece shows it in the preview instead of the others of its group; clicking it again takes it off.
     void BuildAssignment(IList<UiNode> w, Assignment draft)
     {
-        w.Add(Label("nw.mine", "YOUR ASSIGNMENT", mine.X, TitleY, mine.Width));
-        int width = mine.Width - 18, y = 0, n = 0;
-        var following = draft.Outfit == "" ? "none" : draft.Outfit;
-        w.Add(Button("nw.chooseOutfit", Fit("Outfit: " + following, width - 80) + (choosingOutfit ? "  [close]" : "  [change]"),
-            chooseOutfit, mine.X, ListY, width));
-        const int top = ListY + Row + 4;
-        if (choosingOutfit)
+        int width = mine.Width - 18, y = 0, n = 0, top = ListY;
+        w.Add(Label("nw.mine", sketch is null ? "YOUR ASSIGNMENT" : Fit("EDITING OUTFIT: " + sketch.Outfit, mine.Width),
+            mine.X, TitleY, mine.Width));
+        if (sketch is null)
         {
-            BuildOutfitChoice(w, draft, top);
-            return;
+            BuildOutfitButtons(w, draft, width);
+            top += 2 * Row + 4;
+            if (choosingOutfit)
+            {
+                BuildOutfitChoice(w, draft, top);
+                return;
+            }
         }
 
         var list = Scroll("nw.assigned." + selected!.StringId, mine.X, top, mine.Width, bottom);
@@ -317,6 +322,34 @@ sealed partial class WardrobeWindow
 
         foreach (var line in QualityLines(draft)) Line(line);
         w.Add(list);
+    }
+
+    // The outfit of the NPC, and the buttons that save what it has as an outfit.
+    void BuildOutfitButtons(IList<UiNode> w, Assignment draft, int width)
+    {
+        var outfit = CurrentOutfit();
+        var name = outfit is null ? "none" : draft.Outfit == "" ? outfit.Name + " (edited)" : outfit.Name;
+        w.Add(Button("nw.chooseOutfit", Fit("Outfit: " + name, width - 80) + (choosingOutfit ? "  [close]" : "  [change]"),
+            chooseOutfit, mine.X, ListY, width));
+
+        const int y = ListY + Row;
+        if (naming == Naming.New)
+        {
+            BuildNameBox(w, "nw.newOutfit", saveNewOutfit, mine.X, y, width);
+            return;
+        }
+        int half = outfit is null ? 0 : width * 2 / 5; // without an outfit there is nothing to replace
+        if (outfit is not null) w.Add(Button("nw.saveOutfit", "Save outfit", saveOutfit, mine.X, y, half - 4, "", centeredStyle));
+        w.Add(Button("nw.newOutfit", "Save as new outfit", newOutfit, mine.X + half, y, width - half, "", centeredStyle));
+    }
+
+    // Where the name of an outfit is typed.
+    void BuildNameBox(IList<UiNode> w, string id, string accept, int x, int y, int width)
+    {
+        w.Add(Label(id + ".label", "Name:", x, y, 48));
+        w.Add(TextBox(id + ".name", outfitName, nameOutfit, x + 50, y, width - 138, 40));
+        w.Add(Button(id + ".ok", "OK", accept, x + width - 84, y, 48, "", centeredStyle));
+        w.Add(Button(id + ".cancel", "X", cancelName, x + width - 28, y, 28, "", centeredStyle));
     }
 
     // Stays open after a choice, to go from NPC to NPC in the first column and pick an outfit for each one.
@@ -394,7 +427,7 @@ sealed partial class WardrobeWindow
 
     void BuildQuality(IList<UiNode> w)
     {
-        var draft = Current(selected!.StringId);
+        var draft = Shown;
         w.Add(Label("nw.qualityTitle", "QUALITY", left.X, ToolbarY, left.Width - 90));
         w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
         w.Add(Label("nw.qualityHelp1", "Chance of each quality, in %. Rolled for each piece.", left.X, 70, left.Width));
@@ -431,11 +464,8 @@ sealed partial class WardrobeWindow
         w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
         w.Add(Label("nw.outfitSearchLabel", "Search:", left.X, 70, 60));
         SearchBox(w, "nw.outfitSearch", outfitFilter, filterOutfits, "outfit");
-        w.Add(Label("nw.outfitNameLabel", "Name:", left.X, 100, 60));
-        w.Add(TextBox("nw.outfitName", outfitName, nameOutfit, left.X + 64, 100, left.Width - 184, 40));
-        w.Add(Button("nw.saveOutfit", "Save outfit", saveOutfit, left.X + left.Width - 112, 100, 112, "", centeredStyle));
 
-        const int top = 138;
+        const int top = 104;
         var list = Scroll("nw.outfitList", left.X, top, left.Width, bottom);
         int width = left.Width - 18, y = 0, n = 0;
         foreach (var outfit in outfits.Where(o => o.Name.Contains(outfitFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
@@ -455,8 +485,20 @@ sealed partial class WardrobeWindow
                 list.Children.Add(Label("nw.of." + n++, Fit(text, width - 12), 12, y, width - 12));
                 y += Row;
             }
-            list.Children.Add(Button("nw.applyOutfit", "Apply outfit", applyOutfit, 12, y, 120, outfit.Name, centeredStyle));
-            list.Children.Add(Button("nw.deleteOutfit", "Delete", deleteOutfit, width - 80, y, 80, outfit.Name, centeredStyle));
+            if (naming == Naming.Rename) BuildNameBox(list.Children, "nw.rename", saveOutfitName, 12, y, width - 12);
+            else
+            {
+                int free = width - 12 - 3 * 6, x = 12;
+                foreach (var (id, text, action, share) in new[]
+                         {
+                             ("nw.applyOutfit", "Apply outfit", applyOutfit, 36), ("nw.renameOutfit", "Rename", renameOutfit, 24),
+                             ("nw.editOutfit", "Edit", editOutfit, 17), ("nw.deleteOutfit", "Delete", deleteOutfit, 23)
+                         })
+                {
+                    list.Children.Add(Button(id, text, action, x, y, free * share / 100, outfit.Name, centeredStyle));
+                    x += free * share / 100 + 6;
+                }
+            }
             y += Row;
             Line($"NPCs using it: {Followers(outfit)}");
             Line("Mode: " + outfit.Mode);
@@ -532,7 +574,7 @@ sealed partial class WardrobeWindow
                 left.X + left.Width - 196, ToolbarY, 108, anyOpen ? "fold" : "unfold", centeredStyle));
         }
 
-        var draft = Current(selected!.StringId);
+        var draft = Shown;
         var page = Page(w, "nw.itemPage", rows, ref itemPage, itemPaging);
         if (page.Count > 0 && page[0].Item is not null) page.Insert(0, (page[0].Section, null)); // section continues here
         var repeated = page.Select(r => r.Item?.Name).OfType<string>().GroupBy(n => n)

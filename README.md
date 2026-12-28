@@ -44,11 +44,24 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 
 If an import does not show a change, restart the game and import again.
 
-To reuse a set, open **Outfits**, type a name and click **Save outfit**. On another NPC, open **Outfits**, pick it, click **Apply outfit** and then **Save**.
+### Outfits
 
-NPCs keep following the outfit you applied: when you change it, all of them get the new version on the next import. To change an outfit, edit any NPC that uses it, open **Outfits** and click **Save outfit** twice. If you only click **Save**, that NPC keeps its own gear and stops following the outfit. Deleting an outfit leaves its NPCs as they are.
+An outfit is a named set of clothing, weapons, quality and mode that several NPCs can share. NPCs follow the outfit you apply to them: when the outfit changes, all of them get the new version on the next import.
 
-To dress several NPCs, click the **Outfit: ... [change]** button above YOUR ASSIGNMENT. It opens the list of saved outfits and stays open while you click through NPCs. **Save all** saves every NPC with unsaved changes.
+Under YOUR ASSIGNMENT:
+
+- **Outfit: ... [change]** opens the list of saved outfits. It stays open while you click through NPCs, so you can dress several in a row. **Save all** then saves every NPC with unsaved changes.
+- **Save outfit** replaces the outfit the NPC uses with the gear shown. If other NPCs use it, it asks first, because they change too.
+- **Save as new outfit** asks for a name and creates an outfit.
+
+If you change the gear of an NPC that follows an outfit and only click **Save**, that NPC keeps its own gear and stops following the outfit.
+
+In the **Outfits** panel, click an outfit to open it:
+
+- **Apply outfit** puts it on the selected NPC. Click **Save** to keep it.
+- **Rename** changes its name. NPCs that use it stay linked.
+- **Edit** changes the outfit itself. It is shown on an NPC that uses it, or on the selected NPC as a dummy, without assigning it. Finish with **Save outfit** or **Cancel edit**.
+- **Delete** removes it. NPCs that used it keep their gear.
 
 ## Files
 

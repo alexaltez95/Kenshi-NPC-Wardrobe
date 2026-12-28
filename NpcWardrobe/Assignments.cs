@@ -55,6 +55,8 @@ public sealed class Outfit
 
     public bool IsNamed(string name) => string.Equals(Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    public bool SameAs(Outfit other) => JsonSerializer.Serialize(this) == JsonSerializer.Serialize(other);
+
     public void ApplyTo(Assignment a)
     {
         a.Outfit = Name;
