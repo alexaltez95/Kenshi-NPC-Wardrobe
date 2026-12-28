@@ -13,6 +13,7 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 - Set a chance for each quality grade, for clothing and for weapons.
 - Preview the NPC and turn it around.
 - See a list of the NPCs you have modified.
+- Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
 
 ## Requirements
 
@@ -43,9 +44,11 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 
 If an import does not show a change, restart the game and import again.
 
+To reuse a set, open **Outfits**, type a name and click **Save outfit**. On another NPC, open **Outfits**, pick it, click **Apply outfit** and then **Save**.
+
 ## Files
 
-Your assignments are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games.
+Your assignments are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. Saved outfits are in `outfits.json` in the same folder.
 
 ## License
 

@@ -149,6 +149,7 @@ sealed partial class WardrobeWindow
         {
             case LeftPanel.Npcs: BuildNpcs(w); break;
             case LeftPanel.Quality: BuildQuality(w); break;
+            case LeftPanel.Outfits: BuildOutfits(w); break;
             default: BuildPicker(w); break;
         }
 
@@ -168,7 +169,7 @@ sealed partial class WardrobeWindow
             ("nw.mode", "Mode: " + draft.Mode, cycleMode),
             ("nw.enabled", "Enabled: " + (draft.Enabled ? "yes" : "no"), toggle),
             ("nw.addC", "Add clothing", addClothing), ("nw.addW", "Add weapon", addWeapon),
-            ("nw.quality", "Quality", editQuality), ("nw.save", "Save", save)
+            ("nw.quality", "Quality", editQuality), ("nw.outfits", "Outfits", editOutfits), ("nw.save", "Save", save)
         };
         int each = (span - 8 * (tools.Length - 1)) / tools.Length;
         for (int i = 0; i < tools.Length; i++)
@@ -293,19 +294,24 @@ sealed partial class WardrobeWindow
             }
         }
 
+        foreach (var line in QualityLines(draft)) Line(line);
+        w.Add(list);
+    }
+
+    static IEnumerable<string> QualityLines(Assignment a)
+    {
         foreach (var (title, chances, grades) in new[]
                  {
-                     ("Clothing quality", draft.ClothingQuality, Quality.ClothingGrades),
-                     ("Weapon quality", draft.WeaponQuality, Quality.WeaponGrades)
+                     ("Clothing quality", a.ClothingQuality, Quality.ClothingGrades),
+                     ("Weapon quality", a.WeaponQuality, Quality.WeaponGrades)
                  })
         {
             int total = Quality.Total(chances, grades);
             if (total == 0) continue;
-            Line(title);
+            yield return title;
             foreach (var grade in grades.Where(g => Quality.Chance(chances, g) > 0))
-                Line($"  {grade}: {Quality.Chance(chances, grade) * 100f / total:0.#}%");
+                yield return $"  {grade}: {Quality.Chance(chances, grade) * 100f / total:0.#}%";
         }
-        w.Add(list);
     }
 
     // The NPC wearing the assignment as it is now, saved or not: full body above, close-up below.
@@ -380,6 +386,50 @@ sealed partial class WardrobeWindow
             }
             y += 14;
         }
+    }
+
+    void BuildOutfits(IList<UiNode> w)
+    {
+        w.Add(Label("nw.outfitsTitle", $"OUTFITS: {outfits.Count}", left.X, ToolbarY, left.Width - 90));
+        w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
+        w.Add(Label("nw.outfitSearchLabel", "Search:", left.X, 70, 60));
+        SearchBox(w, "nw.outfitSearch", outfitFilter, filterOutfits, "outfit");
+        w.Add(Label("nw.outfitNameLabel", "Name:", left.X, 100, 60));
+        w.Add(TextBox("nw.outfitName", outfitName, nameOutfit, left.X + 64, 100, left.Width - 184, 40));
+        w.Add(Button("nw.saveOutfit", "Save outfit", saveOutfit, left.X + left.Width - 112, 100, 112, "", centeredStyle));
+
+        const int top = 138;
+        var list = Scroll("nw.outfitList", left.X, top, left.Width, bottom);
+        int width = left.Width - 18, y = 0, n = 0;
+        foreach (var outfit in outfits.Where(o => o.Name.Contains(outfitFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            var gear = outfit.For("");
+            bool open = outfit.Name == openOutfit;
+            var note = "  " + Summary(gear);
+            list.Children.Add(Button("nw.outfit." + n++, Fit((open ? "- " : "+ ") + outfit.Name, width - note.Length * 8) + note,
+                showOutfit, 0, y, width, outfit.Name, open ? buttonStyle : rowStyle));
+            y += Row;
+            if (!open) continue;
+
+            void Line(string text)
+            {
+                list.Children.Add(Label("nw.of." + n++, Fit(text, width - 12), 12, y, width - 12));
+                y += Row;
+            }
+            list.Children.Add(Button("nw.applyOutfit", "Apply outfit", applyOutfit, 12, y, 120, outfit.Name, centeredStyle));
+            list.Children.Add(Button("nw.deleteOutfit", "Delete", deleteOutfit, width - 80, y, 80, outfit.Name, centeredStyle));
+            y += Row;
+            Line("Mode: " + outfit.Mode);
+            foreach (var (name, items) in Grouped(outfit.Clothing, outfit.Weapons, x => x))
+            {
+                Line(name);
+                foreach (var item in items) Line("  " + ItemName(item));
+            }
+            foreach (var line in QualityLines(gear)) Line(line);
+        }
+        if (n == 0)
+            list.Children.Add(Label("nw.noOutfits", outfits.Count == 0 ? "No outfits saved yet." : "No outfits found.", 0, 0, width));
+        w.Add(list);
     }
 
     void BuildPicker(IList<UiNode> w)

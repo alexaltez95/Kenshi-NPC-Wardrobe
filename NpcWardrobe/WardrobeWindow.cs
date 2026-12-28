@@ -37,9 +37,13 @@ sealed partial class WardrobeWindow : IUiExtension
     public bool IsOpen;
     string npcFilter = "", itemFilter = "", status = "";
     GameRecord? selected;
-    enum LeftPanel { Npcs, Clothing, Weapons, Quality }
+    enum LeftPanel { Npcs, Clothing, Weapons, Quality, Outfits }
     LeftPanel panel; // what the first column shows
     bool onlyModified;
+
+    // Saved outfits, by name. The open one shows its contents in the list.
+    List<Outfit> outfits = new();
+    string outfitName = "", outfitFilter = "", openOutfit = "";
 
     // Which assigned piece the preview wears, per NPC and group (see GroupOf); null = none. Not saved.
     readonly Dictionary<(string Npc, string Group), string?> choices = new();
@@ -62,6 +66,7 @@ sealed partial class WardrobeWindow : IUiExtension
     string filterNpcs = "", filterItems = "", selectNpc = "", close = "", cycleMode = "",
         toggle = "", addClothing = "", addWeapon = "", cancel = "", cycleView = "", showModified = "", editQuality = "", setQuality = "", clearQuality = "",
         wear = "", pick = "", remove = "", save = "";
+    string editOutfits = "", nameOutfit = "", filterOutfits = "", saveOutfit = "", showOutfit = "", applyOutfit = "", deleteOutfit = "";
 
     public string Id => "npcwardrobe.window";
     public int ApiVersion => 1;
@@ -77,6 +82,7 @@ sealed partial class WardrobeWindow : IUiExtension
         armour = Sorted(FcsRecordType.Armour);
         weapons = Sorted(FcsRecordType.Weapon);
         Reload();
+        ChangeOutfits(list => false);
     }
 
     List<GameRecord> Sorted(FcsRecordType type) => data.OfType(type)
@@ -164,6 +170,70 @@ sealed partial class WardrobeWindow : IUiExtension
         }
     }
 
+    static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    // Reads the outfits again, so manual edits are not lost, and saves them if the change returns true.
+    bool ChangeOutfits(Func<List<Outfit>, bool> change)
+    {
+        try
+        {
+            var list = Store.LoadOutfits();
+            if (change(list)) Store.SaveOutfits(list);
+            outfits = list.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return true;
+        }
+        catch (Exception e)
+        {
+            status = "Cannot read or save outfits.json (see log)";
+            log("NpcWardrobe: " + e);
+            return false;
+        }
+    }
+
+    // True on the second click, while the question that the first one asked is still shown.
+    bool Confirmed(string question)
+    {
+        if (status == question) return true;
+        status = question;
+        return false;
+    }
+
+    void SaveOutfit()
+    {
+        if (selected is null) return;
+        var draft = Current(selected.StringId);
+        var name = outfitName.Trim();
+        if (draft.IsEmpty()) status = "Nothing to save: add clothing, weapons or a quality first.";
+        else if (name == "") status = "Type a name for the outfit first.";
+        else if (!outfits.Any(o => SameName(o.Name, name))
+            || Confirmed($"\"{name}\" already exists. Click Save outfit again to replace it."))
+        {
+            if (!ChangeOutfits(list =>
+                {
+                    list.RemoveAll(o => SameName(o.Name, name));
+                    list.Add(Outfit.From(name, draft));
+                    return true;
+                })) return;
+            status = $"Outfit \"{name}\" saved.";
+            openOutfit = name;
+            outfitName = outfitFilter = "";
+        }
+    }
+
+    // Puts the outfit in place of what the NPC had assigned. Like any other edit, it is kept only after Save.
+    void ApplyOutfit(string name)
+    {
+        if (selected is null || outfits.Find(o => o.Name == name) is not { } outfit) return;
+        drafts[selected.StringId] = outfit.For(selected.StringId);
+        status = $"Outfit \"{name}\" applied. Click Save to keep it.";
+    }
+
+    void DeleteOutfit(string name)
+    {
+        if (!Confirmed($"Click Delete again to delete \"{name}\". NPCs that use it keep their gear.")) return;
+        if (ChangeOutfits(list => list.RemoveAll(o => o.Name == name) > 0)) status = $"Outfit \"{name}\" deleted.";
+    }
+
     static UiStyle Style(float r, float g, float b, float a) => new()
     {
         Background = new Vector4(r, g, b, a),
@@ -197,6 +267,7 @@ sealed partial class WardrobeWindow : IUiExtension
         clearFilter = ui.RegisterAction("clearFilter", c =>
         {
             if (c.Argument == "npc") { npcFilter = ""; npcPage = 0; }
+            else if (c.Argument == "outfit") outfitFilter = "";
             else { itemFilter = ""; itemPage = 0; }
         });
         npcMods = ui.RegisterAction("npcMods", c => choosingNpcMod = !choosingNpcMod);
@@ -304,6 +375,14 @@ sealed partial class WardrobeWindow : IUiExtension
             d.Weapons.Remove(c.Argument);
         }));
         save = ui.RegisterAction("save", c => Save());
+
+        editOutfits = ui.RegisterAction("editOutfits", c => panel = LeftPanel.Outfits);
+        nameOutfit = ui.RegisterAction("nameOutfit", c => outfitName = c.Text ?? "");
+        filterOutfits = ui.RegisterAction("filterOutfits", c => outfitFilter = c.Text ?? "");
+        saveOutfit = ui.RegisterAction("saveOutfit", c => SaveOutfit());
+        showOutfit = ui.RegisterAction("showOutfit", c => openOutfit = openOutfit == c.Argument ? "" : c.Argument);
+        applyOutfit = ui.RegisterAction("applyOutfit", c => ApplyOutfit(c.Argument));
+        deleteOutfit = ui.RegisterAction("deleteOutfit", c => DeleteOutfit(c.Argument));
 
         ui.Contribute(UiSlots.Overlay, frame =>
         {

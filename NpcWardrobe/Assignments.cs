@@ -34,6 +34,29 @@ public sealed class Config
     public List<Assignment> Assignments { get; set; } = new();
 }
 
+// A named set of gear that can be applied to any NPC.
+public sealed class Outfit
+{
+    public string Name { get; set; } = "";
+    public string Mode { get; set; } = "slot";
+    public List<string> Clothing { get; set; } = new();
+    public List<string> Weapons { get; set; } = new();
+    public Dictionary<string, int> ClothingQuality { get; set; } = new();
+    public Dictionary<string, int> WeaponQuality { get; set; } = new();
+
+    public static Outfit From(string name, Assignment a) => new()
+    {
+        Name = name, Mode = a.Mode, Clothing = new(a.Clothing), Weapons = new(a.Weapons),
+        ClothingQuality = new(a.ClothingQuality), WeaponQuality = new(a.WeaponQuality)
+    };
+
+    public Assignment For(string npc) => new()
+    {
+        Npc = npc, Mode = Mode, Clothing = new(Clothing), Weapons = new(Weapons),
+        ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality)
+    };
+}
+
 record Loadout(List<(string Item, int Chance)> Clothing, List<(string Item, int Chance)> Weapons)
 {
     public static Loadout Of(FcsRecord npc)
@@ -191,7 +214,7 @@ static class Records
     }
 }
 
-// The file lives outside the save games, so it applies to all of them.
+// The files live outside the save games, so they apply to all of them.
 static class Store
 {
     public static readonly string Folder = Path.Combine(
@@ -199,6 +222,7 @@ static class Store
         "Meitou", "NpcWardrobe");
 
     static string FilePath => Path.Combine(Folder, "assignments.json");
+    static string OutfitsPath => Path.Combine(Folder, "outfits.json");
 
     static readonly JsonSerializerOptions Options = new()
     {
@@ -223,12 +247,20 @@ static class Store
         return JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Options) ?? new();
     }
 
-    public static void Save(Config config)
+    public static void Save(Config config) => Save(FilePath, config);
+
+    public static List<Outfit> LoadOutfits() => File.Exists(OutfitsPath)
+        ? JsonSerializer.Deserialize<List<Outfit>>(File.ReadAllText(OutfitsPath), Options) ?? new()
+        : new();
+
+    public static void SaveOutfits(List<Outfit> outfits) => Save(OutfitsPath, outfits);
+
+    static void Save<T>(string path, T content)
     {
         Directory.CreateDirectory(Folder);
-        var temp = FilePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(config, Options));
-        File.Move(temp, FilePath, true);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(content, Options));
+        File.Move(temp, path, true);
     }
 
     // One-time import of the v0.2 file (Spanish keys). The old file is left as is.
