@@ -39,8 +39,12 @@ static class Quality
 
 // Rolls the quality of what assigned NPCs wear when they spawn. The game's records only hold one grade
 // and the chance of the next one, so a full set of chances has to be applied to the character itself.
+//
+// The game reports each item of a new character as it is made (Created), but that is no place to change the character,
+// so it waits for the start of the next tick (Inputs). ICharacterSpawnObserver would be the natural hook, but the game
+// (seen in 0.56) skips it for characters made in the current tick, which is all of them.
 sealed class QualitySystem(PopulationData data, RngPurpose purpose, IReadOnlyDictionary<string, Assignment> assignments)
-    : ICharacterSpawnObserver
+    : IItemCreatedObserver
 {
     // Every weapon model the game's manufacturers make, by quality grade.
     readonly ILookup<int, WeaponGradeInfo> models = (
@@ -51,13 +55,29 @@ sealed class QualitySystem(PopulationData data, RngPurpose purpose, IReadOnlyDic
             (int)(model.Values.Value0 + maker.GetFloat("overall level", 0))))
         .ToLookup(m => ShopQuality.WeaponGrade(m.Level));
 
-    public void CharacterSpawned(World world, in CharacterSpawned spawn)
-    {
-        if (!assignments.TryGetValue(spawn.RecordId, out var assignment)) return;
-        if (!world.Characters.TryResolveNext(spawn.Character, out int slot)
-            || world.Characters.Cold(slot) is not { Inventory: { } inventory } character) return;
+    readonly List<CharacterId> spawned = new(); // assigned NPCs whose gear is still to be rolled
 
-        ulong entity = Rng.Key(spawn.Character), counter = Rng.StableHash(spawn.RecordId);
+    public void Created(World world, in ItemCreated created)
+    {
+        if (created.Kind != ItemCreatedKind.SpawnEquipment || spawned.Contains(created.Character)) return;
+        if (world.Characters.TryResolveNext(created.Character, out int slot)
+            && world.Characters.Cold(slot) is { } character && assignments.ContainsKey(character.RecordId))
+            spawned.Add(created.Character);
+    }
+
+    public void Inputs(World world, IReadOnlyList<SimCommand> commands)
+    {
+        foreach (var id in spawned) Roll(world, id);
+        spawned.Clear();
+    }
+
+    void Roll(World world, CharacterId id)
+    {
+        if (!world.Characters.TryResolveNext(id, out int slot)
+            || world.Characters.Cold(slot) is not { Inventory: { } inventory } character
+            || !assignments.TryGetValue(character.RecordId, out var assignment)) return;
+
+        ulong entity = Rng.Key(id), counter = Rng.StableHash(character.RecordId);
         bool changed = false;
         foreach (var item in inventory.Items)
         {
@@ -74,7 +94,7 @@ sealed class QualitySystem(PopulationData data, RngPurpose purpose, IReadOnlyDic
         if (item.Type == FcsRecordType.Armour)
         {
             if (Quality.Pick(assignment.ClothingQuality, Quality.ClothingGrades, roll) is not { } grade) return false;
-            // Clothing shows and uses its Quality; its price reads Level.
+            // The game sets both when it makes clothing.
             item.Quality = item.Level = CharacterGenerator.QualityOfGrade(grade);
             return true;
         }
