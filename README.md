@@ -1,0 +1,50 @@
+# NPC Wardrobe
+
+An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NPCs wear and carry, without FCS.
+
+## Features
+
+- Assign clothing, armour and weapons to each NPC.
+- Three modes:
+  - **slot** replaces only the body parts you assign.
+  - **replace** replaces all clothing if you assign clothing, and all weapons if you assign weapons.
+  - **add** keeps the original gear as alternatives.
+- Search, and filter by mod, type and material.
+- Set a chance for each quality grade, for clothing and for weapons.
+- Preview the NPC and turn it around.
+- See a list of the NPCs you have modified.
+
+## Requirements
+
+- MeitouClient 0.48 or later. The preview needs 0.53 or later.
+- .NET 10 SDK, to build the mod.
+
+## Build
+
+1. In `NpcWardrobe/NpcWardrobe.csproj`, set `MeitouVersion` to your MeitouClient version.
+2. In the `NpcWardrobe` folder, run:
+
+   ```
+   dotnet build -c Release
+   ```
+
+## Install
+
+1. With the game closed, create an empty mod called `NpcWardrobe` in FCS.
+2. Copy `NpcWardrobe.dll` (from `bin/Release/net10.0`) and `meitou.json` into `Kenshi/mods/NpcWardrobe`, next to `NpcWardrobe.mod`.
+3. Enable the mod last in the load order and accept the code mod.
+
+## Use
+
+1. Press **N** in game.
+2. Pick an NPC and add items.
+3. Click **Save**.
+4. Restart the game and import your save. Loading it is not enough.
+
+## Files
+
+Your assignments are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
