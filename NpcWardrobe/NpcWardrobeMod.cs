@@ -10,20 +10,17 @@ namespace NpcWardrobe;
 public sealed class NpcWardrobeMod : IMod, IModDataPhase
 {
     readonly StringBuilder report = new();
-    readonly List<string> edited = new();
-    GameDatabase? db;
 
     // Each edited NPC as it was before this mod touched it.
     readonly Dictionary<string, FcsRecord> originals = new();
 
-    // Assignments with quality chances, by NPC ID.
-    readonly Dictionary<string, Assignment> qualities = new();
+    // Assignments with quality chances, by NPC ID. Replaced as a whole, never changed: a running world still reads the old one.
+    IReadOnlyDictionary<string, Assignment> qualities = new Dictionary<string, Assignment>();
 
     public void EditData(ModDataContext data) { }
 
     public void EditLateData(ModDataContext data)
     {
-        db = data.Data;
         try
         {
             Export(data.Data);
@@ -39,10 +36,13 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
 
     public void Initialize(ModContext c)
     {
-        WriteVerification();
-
-        if (qualities.Count > 0)
-            c.AddSystem("quality", ctx => new QualitySystem(ctx.Data, c.RngPurpose, qualities), SystemAnchor.End);
+        // The game builds its systems again for every world (new game, load, import), before any NPC of it is made.
+        // That is when changes saved since the game started are applied.
+        c.AddSystem("quality", ctx =>
+        {
+            Refresh(ctx.Data.Db, c.Log);
+            return new QualitySystem(ctx.Data, c.RngPurpose, qualities);
+        }, SystemAnchor.End);
 
         var window = new WardrobeWindow(c.Data, originals,
             new NpcPreview(c.Data, c.Population.Appearances, c.Harmony, originals, c.Log), c.Log);
@@ -51,16 +51,51 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
         c.AddKeyAction("toggle", "NPC Wardrobe: open or close",
             _ => window.IsOpen = !window.IsOpen, keys);
 
-        c.Log($"NpcWardrobe: {edited.Count} NPCs edited. Folder: {Store.Folder}");
+        c.Log($"NpcWardrobe: {originals.Count} NPCs edited. Folder: {Store.Folder}");
     }
 
-    // Runs after all data is merged: shows how each edited NPC ended up.
-    void WriteVerification()
+    // Brings the game data in line with the assignments file. Meitou does not officially support changing records after
+    // the game has started, so only NPCs whose assignment changed are touched, and a restart always gives the same result.
+    void Refresh(GameDatabase data, Action<string> log)
+    {
+        try
+        {
+            var assignments = new Dictionary<string, List<Assignment>>();
+            foreach (var a in Store.Load().Assignments.Where(a => a.Enabled))
+            {
+                var found = Records.Find(data, a.Npc, FcsRecordType.Character);
+                if (found.Count != 1) continue;
+                if (!assignments.TryGetValue(found[0].StringId, out var list))
+                    assignments[found[0].StringId] = list = new();
+                list.Add(a);
+            }
+            qualities = assignments.Where(e => e.Value.Any(a => a.HasQuality()))
+                .ToDictionary(e => e.Key, e => e.Value.Last(a => a.HasQuality()));
+
+            int changed = 0;
+            // NPCs edited before and no longer assigned are included, to get their original gear back.
+            foreach (var id in originals.Keys.Union(assignments.Keys).ToList())
+            {
+                if (data.Find(id) is not { } npc) continue;
+                if (!originals.TryGetValue(id, out var original)) originals[id] = original = npc.ToFcsRecord();
+                if (Gear.Update(data, npc, original, assignments.GetValueOrDefault(id) ?? new())) changed++;
+            }
+            if (changed > 0) log($"NpcWardrobe: {changed} NPCs updated without a restart");
+            WriteVerification(data);
+        }
+        catch (Exception e)
+        {
+            log("NpcWardrobe: could not apply the saved changes, restart the game to apply them. " + e);
+        }
+    }
+
+    // Shows how each edited NPC ended up.
+    void WriteVerification(GameDatabase db)
     {
         var text = new StringBuilder();
-        foreach (var id in edited)
+        foreach (var id in originals.Keys)
         {
-            var npc = db!.Find(id);
+            var npc = db.Find(id);
             if (npc is null) continue;
             text.AppendLine($"# {npc.Name} [{id}]");
             foreach (var list in new[] { "clothing", "weapons" })
@@ -88,10 +123,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
         var clothing = a.Clothing.Select(x => Resolve(data.Data, x, FcsRecordType.Armour)).OfType<GameRecord>().ToList();
         var weapons = a.Weapons.Select(x => Resolve(data.Data, x, FcsRecordType.Weapon)).OfType<GameRecord>().ToList();
         if (a.HasQuality())
-        {
-            qualities[npc.StringId] = a;
             report.AppendLine($"OK: {npc.Name} [{npc.StringId}] quality set");
-        }
         if (clothing.Count == 0 && weapons.Count == 0) return;
 
         var mode = a.Mode.ToLowerInvariant();
@@ -107,7 +139,6 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
         foreach (var (list, change) in Gear.Changes(data.Data, original, a))
             Gear.Set(record, list, change);
 
-        edited.Add(npc.StringId);
         report.AppendLine($"OK: {npc.Name} [{npc.StringId}] mode {mode}, {clothing.Count} clothing, {weapons.Count} weapons");
     }
 

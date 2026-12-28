@@ -39,7 +39,9 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 1. Press **N** in game.
 2. Pick an NPC and add items.
 3. Click **Save**.
-4. Restart the game and import your save. Loading it is not enough.
+4. Import your save. No restart is needed, and loading is not enough.
+
+If an import does not show a change, restart the game and import again.
 
 ## Files
 

@@ -155,7 +155,7 @@ sealed partial class WardrobeWindow : IUiExtension
             Store.Save(config);
             drafts.Remove(id);
             Reload();
-            status = "Saved. Restart the game, then IMPORT your save (loading is not enough).";
+            status = "Saved. Now IMPORT your save, no restart needed (loading is not enough).";
         }
         catch (Exception e)
         {

@@ -74,6 +74,7 @@ static class Gear
         var clothing = Resolve(a.Clothing, FcsRecordType.Armour);
         var weapons = Resolve(a.Weapons, FcsRecordType.Weapon);
         var mode = a.Mode.ToLowerInvariant();
+        if (mode is not ("slot" or "replace" or "add")) return changes;
 
         if (clothing.Count > 0)
         {
@@ -124,6 +125,37 @@ static class Gear
         return changes;
     }
 
+    // Changes a loaded NPC to its original gear plus the assignments. False when it already has that.
+    public static bool Update(GameDatabase data, GameRecord npc, FcsRecord original, List<Assignment> assignments)
+    {
+        var change = new FcsRecord { StringId = npc.StringId, RecordType = npc.Type, Name = npc.Name, Flags = 1 }; // 1 = modifies
+        var changes = new FcsRecord();
+        foreach (var (list, c) in assignments.SelectMany(a => Changes(data, original, a))) Set(changes, list, c);
+
+        foreach (var list in new[] { "clothing", "weapons" })
+        {
+            // The same rules the game merges a .mod with: a known target keeps its place, a new one goes last.
+            var wanted = References(original, list).ToList();
+            foreach (var c in References(changes, list))
+            {
+                int at = wanted.FindIndex(r => r.TargetStringId == c.TargetStringId);
+                if (c.Value0 == Removed) { if (at >= 0) wanted.RemoveAt(at); }
+                else if (at >= 0) wanted[at] = c;
+                else wanted.Add(c);
+            }
+
+            var current = npc.GetReferences(list)
+                .Select(r => new FcsReference(r.TargetStringId, r.Values.Value0, r.Values.Value1, r.Values.Value2)).ToList();
+            if (current.SequenceEqual(wanted)) continue;
+            // All out and in again, so the order is right too.
+            change.References[list] = current
+                .Select(r => new FcsReference(r.TargetStringId, Removed, Removed, Removed)).Concat(wanted).ToList();
+        }
+        if (change.References.Count == 0) return false;
+        data.Change(change, "NpcWardrobe");
+        return true;
+    }
+
     // Leaves only the pieces to show among the alternatives of each slot the assignment fills.
     public static void KeepOnly(GameDatabase data, FcsRecord npc, Assignment a, IReadOnlyCollection<string> shown)
     {
@@ -153,9 +185,8 @@ static class Records
     // Match by ID first, then by name.
     public static List<GameRecord> Find(GameDatabase data, string text, FcsRecordType type)
     {
-        var all = data.OfType(type).ToList();
-        var found = all.Where(r => r.StringId == text).ToList();
-        return found.Count > 0 ? found : all.Where(r => string.Equals(
+        if (data.Find(text) is { } record && record.Type == type) return new() { record };
+        return data.OfType(type).Where(r => string.Equals(
             r.Name.Trim(), text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
     }
 }
