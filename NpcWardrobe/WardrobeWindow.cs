@@ -1,0 +1,339 @@
+using System.Numerics;
+using Meitou.Data;
+using Meitou.Data.Fcs;
+using Meitou.Game.Ui;
+
+namespace NpcWardrobe;
+
+// State and actions of the editor window. WardrobeWindow.Layout.cs draws it.
+sealed partial class WardrobeWindow : IUiExtension
+{
+    const int PageSize = 100; // rows drawn at once
+
+    // Names of the armour "class" and "material type" values, by index.
+    static readonly string[] ClassNames = { "Clothing", "Light", "Medium", "Heavy" };
+    static readonly string[] MaterialNames = { "Cloth", "Leather", "Chain", "Metal plate" };
+
+    // Weapon types offered, by index, with their "skill category" value. Everything else
+    // (unarmed, bows, turrets, creature attacks) goes under "Other".
+    static readonly string[] WeaponTypeNames =
+        { "Katanas", "Sabres", "Hackers", "Heavy weapons", "Blunt", "Polearms", "Other" };
+    static readonly int[] WeaponCategories = { 0, 1, 4, 3, 2, 8 };
+
+    readonly GameDatabase data;
+    readonly Action<string> log;
+    readonly IReadOnlyDictionary<string, FcsRecord> originals;
+    readonly NpcPreview preview;
+    PreviewView closeUp = PreviewView.Upper;
+    const float DegreesPerPixel = 0.6f;
+    float dragged; // part of a degree left over from the last drag
+    readonly List<GameRecord> npcs, armour, weapons;
+
+    // Unsaved edits, kept per NPC while the game is open.
+    readonly Dictionary<string, Assignment> drafts = new();
+    Config config = new();
+    readonly Dictionary<string, Assignment> saved = new(); // by NPC ID
+
+    public bool IsOpen;
+    string npcFilter = "", itemFilter = "", status = "";
+    GameRecord? selected;
+    enum LeftPanel { Npcs, Clothing, Weapons, Quality }
+    LeftPanel panel; // what the first column shows
+    bool onlyModified;
+
+    // Which assigned piece the preview wears, per NPC and group (see GroupOf); null = none. Not saved.
+    readonly Dictionary<(string Npc, string Group), string?> choices = new();
+    string? npcMod, itemMod; // null = all mods
+    int? typeFilter, materialFilter; // null = all
+    enum ItemList { None, Mod, Type, Material }
+    ItemList choosing; // which item filter list is open
+    bool choosingNpcMod;
+
+    // Folded sections of the item picker: body parts for clothing, types for weapons.
+    readonly HashSet<(LeftPanel Panel, int Section)> folded = new();
+    int? jumpTo; // section whose page to show, after folding or unfolding it
+    int npcPage, itemPage;
+    string centeredStyle = "", npcMods = "", itemMods = "", setNpcMod = "", setItemMod = "",
+        npcPaging = "", itemPaging = "", itemTypes = "", armourMaterials = "", setType = "", setMaterial = "";
+
+    string panelStyle = "", sectionStyle = "", foldSection = "", foldAll = "",
+        pictureStyle = "", clearFilter = "", drag = "", turn = "",
+         rowStyle = "", buttonStyle = "", textStyle = "";
+    string filterNpcs = "", filterItems = "", selectNpc = "", close = "", cycleMode = "",
+        toggle = "", addClothing = "", addWeapon = "", cancel = "", cycleView = "", showModified = "", editQuality = "", setQuality = "", clearQuality = "",
+        wear = "", pick = "", remove = "", save = "";
+
+    public string Id => "npcwardrobe.window";
+    public int ApiVersion => 1;
+
+    public WardrobeWindow(GameDatabase data, IReadOnlyDictionary<string, FcsRecord> originals,
+        NpcPreview preview, Action<string> log)
+    {
+        this.originals = originals;
+        this.preview = preview;
+        this.data = data;
+        this.log = log;
+        npcs = Sorted(FcsRecordType.Character);
+        armour = Sorted(FcsRecordType.Armour);
+        weapons = Sorted(FcsRecordType.Weapon);
+        Reload();
+    }
+
+    List<GameRecord> Sorted(FcsRecordType type) => data.OfType(type)
+        .Where(r => r.Name.Trim().Length > 0)
+        .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    void Reload()
+    {
+        try
+        {
+            config = Store.Load();
+            saved.Clear();
+            foreach (var a in config.Assignments)
+            {
+                var found = Records.Find(data, a.Npc, FcsRecordType.Character);
+                if (found.Count == 1) saved[found[0].StringId] = WithIds(a);
+            }
+        }
+        catch (Exception e)
+        {
+            status = "Cannot read assignments.json (see log)";
+            log("NpcWardrobe: " + e);
+        }
+    }
+
+    // Hand-written assignments can use names; the window works with IDs.
+    Assignment WithIds(Assignment assignment)
+    {
+        List<string> Ids(List<string> items, FcsRecordType type) => items.Select(x =>
+            data.Find(x) is null && Records.Find(data, x, type) is { Count: 1 } found ? found[0].StringId : x).ToList();
+        var copy = assignment.Copy();
+        copy.Clothing = Ids(copy.Clothing, FcsRecordType.Armour);
+        copy.Weapons = Ids(copy.Weapons, FcsRecordType.Weapon);
+        return copy;
+    }
+
+    // The assignment to show for an NPC: the unsaved one if there is one.
+    Assignment Current(string id) =>
+        drafts.TryGetValue(id, out var d) ? d : saved.TryGetValue(id, out var s) ? s : new Assignment();
+
+    bool IsModified(string id) => saved.ContainsKey(id) || drafts.TryGetValue(id, out var d) && !d.IsEmpty();
+
+    // Pieces that compete for the same place: one body part, or all the weapons.
+    string GroupOf(string item) => data.Find(item) is { Type: FcsRecordType.Armour } r ? "slot" + Gear.Slot(r) : "weapon";
+
+    // The piece of a group the preview wears: the chosen one, or the first.
+    string? Worn(string npc, string group, IEnumerable<string> items)
+    {
+        var list = items.ToList();
+        if (choices.TryGetValue((npc, group), out var choice) && (choice is null || list.Contains(choice))) return choice;
+        return list.FirstOrDefault();
+    }
+
+    Assignment Draft(string id)
+    {
+        if (!drafts.TryGetValue(id, out var draft))
+            drafts[id] = draft = saved.TryGetValue(id, out var a) ? a.Copy() : new Assignment { Npc = id };
+        return draft;
+    }
+
+    void Save()
+    {
+        if (selected is null) return;
+        var id = selected.StringId;
+        var draft = Draft(id).Copy();
+        try
+        {
+            config = Store.Load(); // re-read so manual edits are not lost
+            var index = config.Assignments.FindIndex(a =>
+            {
+                var found = Records.Find(data, a.Npc, FcsRecordType.Character);
+                return found.Count == 1 && found[0].StringId == id;
+            });
+            if (index >= 0) config.Assignments.RemoveAt(index);
+            if (!draft.IsEmpty()) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
+            Store.Save(config);
+            drafts.Remove(id);
+            Reload();
+            status = "Saved. Restart the game, then IMPORT your save (loading is not enough).";
+        }
+        catch (Exception e)
+        {
+            status = "Save failed (see log)";
+            log("NpcWardrobe: " + e);
+        }
+    }
+
+    static UiStyle Style(float r, float g, float b, float a) => new()
+    {
+        Background = new Vector4(r, g, b, a),
+        Text = new Vector4(0.92f, 0.90f, 0.85f, 1),
+        Hover = new Vector4(0.35f, 0.30f, 0.20f, 1)
+    };
+
+    public void Register(UiRegistration ui)
+    {
+        panelStyle = ui.RegisterStyle("panel", Style(0.08f, 0.07f, 0.06f, 0.97f));
+        rowStyle = ui.RegisterStyle("row", Style(0.14f, 0.12f, 0.10f, 1));
+        buttonStyle = ui.RegisterStyle("button", Style(0.25f, 0.20f, 0.12f, 1));
+        textStyle = ui.RegisterStyle("text", Style(0, 0, 0, 0));
+
+        var section = Style(0.10f, 0.09f, 0.08f, 1);
+        sectionStyle = ui.RegisterStyle("section", new UiStyle
+        {
+            Background = section.Background, Hover = section.Hover, Text = new Vector4(0.90f, 0.70f, 0.35f, 1)
+        });
+
+        pictureStyle = ui.RegisterStyle("picture", new UiStyle { Background = new Vector4(0.14f, 0.12f, 0.10f, 1) });
+
+        var centered = Style(0.25f, 0.20f, 0.12f, 1);
+        centeredStyle = ui.RegisterStyle("centered", new UiStyle
+        {
+            Background = centered.Background, Text = centered.Text, Hover = centered.Hover,
+            TextAlign = "Center"
+        });
+        filterNpcs = ui.RegisterAction("filterNpcs", c => { npcFilter = c.Text ?? ""; npcPage = 0; });
+        filterItems = ui.RegisterAction("filterItems", c => { itemFilter = c.Text ?? ""; itemPage = 0; });
+        clearFilter = ui.RegisterAction("clearFilter", c =>
+        {
+            if (c.Argument == "npc") { npcFilter = ""; npcPage = 0; }
+            else { itemFilter = ""; itemPage = 0; }
+        });
+        npcMods = ui.RegisterAction("npcMods", c => choosingNpcMod = !choosingNpcMod);
+        itemMods = ui.RegisterAction("itemMods", c => Toggle(ItemList.Mod));
+        itemTypes = ui.RegisterAction("itemTypes", c => Toggle(ItemList.Type));
+        armourMaterials = ui.RegisterAction("armourMaterials", c => Toggle(ItemList.Material));
+        setNpcMod = ui.RegisterAction("setNpcMod", c =>
+        {
+            npcMod = c.Argument == "" ? null : c.Argument;
+            choosingNpcMod = false;
+            npcPage = 0;
+        });
+        setItemMod = ui.RegisterAction("setItemMod", c =>
+        {
+            itemMod = c.Argument == "" ? null : c.Argument;
+            choosing = ItemList.None;
+            itemPage = 0;
+        });
+        setType = ui.RegisterAction("setType", c =>
+        {
+            typeFilter = int.TryParse(c.Argument, out var i) ? i : null;
+            choosing = ItemList.None;
+            itemPage = 0;
+        });
+        setMaterial = ui.RegisterAction("setMaterial", c =>
+        {
+            materialFilter = int.TryParse(c.Argument, out var i) ? i : null;
+            choosing = ItemList.None;
+            itemPage = 0;
+        });
+        npcPaging = ui.RegisterAction("npcPaging", c => npcPage += c.Argument == "next" ? 1 : -1);
+        itemPaging = ui.RegisterAction("itemPaging", c => itemPage += c.Argument == "next" ? 1 : -1);
+        foldSection = ui.RegisterAction("foldSection", c =>
+        {
+            if (!int.TryParse(c.Argument, out var i)) return;
+            if (!folded.Remove((panel, i))) folded.Add((panel, i));
+            jumpTo = i;
+        });
+        foldAll = ui.RegisterAction("foldAll", c =>
+        {
+            folded.RemoveWhere(f => f.Panel == panel);
+            if (c.Argument == "fold")
+                for (int i = 0; i < SectionNames(panel).Length; i++) folded.Add((panel, i));
+            itemPage = 0;
+        });
+        selectNpc = ui.RegisterAction("selectNpc", c =>
+        {
+            if (selected?.StringId != c.Argument) preview.FaceFront();
+            selected = data.Find(c.Argument);
+            status = "";
+        });
+        close = ui.RegisterAction("close", c => IsOpen = false);
+        cycleMode = ui.RegisterAction("cycleMode", c => Change(d =>
+            d.Mode = d.Mode.ToLowerInvariant() switch { "slot" => "replace", "replace" => "add", _ => "slot" }));
+        toggle = ui.RegisterAction("toggleEnabled", c => Change(d => d.Enabled = !d.Enabled));
+        addClothing = ui.RegisterAction("addClothing", c => StartPicking(LeftPanel.Clothing));
+        addWeapon = ui.RegisterAction("addWeapon", c => StartPicking(LeftPanel.Weapons));
+        cycleView = ui.RegisterAction("cycleView", c =>
+            closeUp = closeUp == PreviewView.Upper ? PreviewView.Lower : PreviewView.Upper);
+        drag = ui.RegisterAction("drag", c =>
+        {
+            if (c.Kind != UiEventKind.Drag) return;
+            dragged += c.Delta.X * DegreesPerPixel;
+            int degrees = (int)dragged;
+            dragged -= degrees;
+            preview.Turn(degrees);
+        });
+        turn = ui.RegisterAction("turn", c => preview.Turn(c.Argument == "right" ? 45 : -45));
+        showModified = ui.RegisterAction("showModified", c => { onlyModified = c.Argument == "yes"; npcPage = 0; });
+        editQuality = ui.RegisterAction("editQuality", c => panel = LeftPanel.Quality);
+        setQuality = ui.RegisterAction("setQuality", c =>
+        {
+            // Argument: "c:High" (clothing) or "w:Edge" (weapon).
+            int.TryParse(string.Concat((c.Text ?? "").Where(char.IsAsciiDigit)), out var chance);
+            var grade = c.Argument[2..];
+            Change(d =>
+            {
+                var chances = c.Argument.StartsWith("w:") ? d.WeaponQuality : d.ClothingQuality;
+                if (chance == 0) chances.Remove(grade);
+                else chances[grade] = Math.Min(chance, 100);
+            });
+        });
+        clearQuality = ui.RegisterAction("clearQuality", c => Change(d =>
+            (c.Argument == "w" ? d.WeaponQuality : d.ClothingQuality).Clear()));
+        wear = ui.RegisterAction("wear", c =>
+        {
+            if (selected is null) return;
+            var draft = Current(selected.StringId);
+            var group = GroupOf(c.Argument);
+            var worn = Worn(selected.StringId, group, draft.Clothing.Concat(draft.Weapons).Where(x => GroupOf(x) == group));
+            choices[(selected.StringId, group)] = worn == c.Argument ? null : c.Argument;
+        });
+        cancel = ui.RegisterAction("cancel", c => panel = LeftPanel.Npcs);
+        pick = ui.RegisterAction("pick", c =>
+        {
+            if (selected is null) return;
+            choices[(selected.StringId, GroupOf(c.Argument))] = c.Argument;
+            var current = Current(selected.StringId);
+            if (current.Clothing.Contains(c.Argument) || current.Weapons.Contains(c.Argument)) return;
+            Change(d => (panel == LeftPanel.Weapons ? d.Weapons : d.Clothing).Add(c.Argument));
+        });
+        remove = ui.RegisterAction("remove", c => Change(d =>
+        {
+            d.Clothing.Remove(c.Argument);
+            d.Weapons.Remove(c.Argument);
+        }));
+        save = ui.RegisterAction("save", c => Save());
+
+        ui.Contribute(UiSlots.Overlay, frame =>
+        {
+            try { return Build(frame.Viewport.Width, frame.Viewport.Height); }
+            catch (Exception e)
+            {
+                IsOpen = false;
+                log("NpcWardrobe UI: " + e);
+                return new UiNode("nw.error", UiNodeKind.Panel) { Visible = false };
+            }
+        }, 0, null);
+    }
+
+    void StartPicking(LeftPanel items)
+    {
+        if (selected is null) return;
+        panel = items;
+        itemFilter = "";
+        itemMod = null;
+        typeFilter = materialFilter = null;
+        choosing = ItemList.None;
+        itemPage = 0;
+    }
+
+    void Toggle(ItemList list) => choosing = choosing == list ? ItemList.None : list;
+
+    void Change(Action<Assignment> change)
+    {
+        if (selected is null) return;
+        change(Draft(selected.StringId));
+        status = "Unsaved changes";
+    }
+}

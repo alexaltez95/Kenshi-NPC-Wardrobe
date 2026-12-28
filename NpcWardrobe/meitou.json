@@ -1,0 +1,8 @@
+{
+  "id": "npcwardrobe",
+  "version": "0.10.0",
+  "apiVersion": 10,
+  "gameVersion": ">=0.48.0",
+  "assemblies": ["NpcWardrobe.dll"],
+  "entry": "NpcWardrobe.NpcWardrobeMod"
+}

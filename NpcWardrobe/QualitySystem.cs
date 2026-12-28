@@ -1,0 +1,93 @@
+using Meitou.Data;
+using Meitou.Data.Characters;
+using Meitou.Data.Fcs;
+using Meitou.Simulation;
+using Meitou.Simulation.Bodies;
+using Meitou.Simulation.Items;
+using Meitou.Simulation.Population;
+using Meitou.Simulation.Trading;
+
+namespace NpcWardrobe;
+
+// The six quality grades of the game, worst to best, and the chances an assignment gives each of them.
+static class Quality
+{
+    public static readonly string[] ClothingGrades = { "Prototype", "Shoddy", "Standard", "High", "Specialist", "Masterwork" };
+    public static readonly string[] WeaponGrades = { "Rusted", "Refitted", "Catun", "Mk", "Edge", "Meitou" };
+
+    public static int Chance(Dictionary<string, int> chances, string grade) =>
+        Math.Max(0, chances.GetValueOrDefault(grade));
+
+    public static int Total(Dictionary<string, int> chances, string[] grades) => grades.Sum(g => Chance(chances, g));
+
+    // The grade for a roll from 0 to 1; null when no chance is set. Chances that do not add up to 100 are scaled.
+    public static int? Pick(Dictionary<string, int> chances, string[] grades, float roll)
+    {
+        float left = roll * Total(chances, grades);
+        int? last = null;
+        for (int i = 0; i < grades.Length; i++)
+        {
+            int chance = Chance(chances, grades[i]);
+            if (chance == 0) continue;
+            last = i;
+            if (left < chance) return i;
+            left -= chance;
+        }
+        return last;
+    }
+}
+
+// Rolls the quality of what assigned NPCs wear when they spawn. The game's records only hold one grade
+// and the chance of the next one, so a full set of chances has to be applied to the character itself.
+sealed class QualitySystem(PopulationData data, RngPurpose purpose, IReadOnlyDictionary<string, Assignment> assignments)
+    : ICharacterSpawnObserver
+{
+    // Every weapon model the game's manufacturers make, by quality grade.
+    readonly ILookup<int, WeaponGradeInfo> models = (
+        from maker in data.Db.OfType(FcsRecordType.WeaponManufacturer).OrderBy(r => r.StringId, StringComparer.Ordinal)
+        from model in maker.GetReferences("weapon models")
+        where model.Values.Value0 != 0 && data.Db.Find(model.TargetStringId) is not null
+        select new WeaponGradeInfo(maker.StringId, model.TargetStringId,
+            (int)(model.Values.Value0 + maker.GetFloat("overall level", 0))))
+        .ToLookup(m => ShopQuality.WeaponGrade(m.Level));
+
+    public void CharacterSpawned(World world, in CharacterSpawned spawn)
+    {
+        if (!assignments.TryGetValue(spawn.RecordId, out var assignment)) return;
+        if (!world.Characters.TryResolveNext(spawn.Character, out int slot)
+            || world.Characters.Cold(slot) is not { Inventory: { } inventory } character) return;
+
+        ulong entity = Rng.Key(spawn.Character), counter = Rng.StableHash(spawn.RecordId);
+        bool changed = false;
+        foreach (var item in inventory.Items)
+        {
+            if (item.Section == "main") continue; // carried, not worn
+            float roll = Rng.Float(Rng.Hash(world.Seed, entity, purpose, counter++));
+            float modelRoll = Rng.Float(Rng.Hash(world.Seed, entity, purpose, counter++));
+            changed |= Apply(item, assignment, roll, modelRoll);
+        }
+        if (changed) CharacterRefresh.Refresh(data, character, CharacterRefreshKind.Equipment);
+    }
+
+    internal bool Apply(ItemInstance item, Assignment assignment, float roll, float modelRoll)
+    {
+        if (item.Type == FcsRecordType.Armour)
+        {
+            if (Quality.Pick(assignment.ClothingQuality, Quality.ClothingGrades, roll) is not { } grade) return false;
+            // Clothing shows and uses its Quality; its price reads Level.
+            item.Quality = item.Level = CharacterGenerator.QualityOfGrade(grade);
+            return true;
+        }
+        if (item.Type == FcsRecordType.Weapon)
+        {
+            if (Quality.Pick(assignment.WeaponQuality, Quality.WeaponGrades, roll) is not { } grade) return false;
+            // The same manufacturer if it makes that grade, else the weapons a player can craft, else any.
+            var options = models[grade].Where(m => m.ManufacturerId == item.CompanyId).ToList();
+            if (options.Count == 0) options = models[grade].Where(m => m.ManufacturerId == "PLAYER_WEAPONS").ToList();
+            if (options.Count == 0) options = models[grade].ToList();
+            if (options.Count == 0) return false;
+            return WeaponGrades.Apply(item, options[Math.Min((int)(modelRoll * options.Count), options.Count - 1)]);
+        }
+        return false;
+    }
+}

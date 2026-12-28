@@ -1,0 +1,234 @@
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Meitou.Data;
+using Meitou.Data.Fcs;
+
+namespace NpcWardrobe;
+
+public sealed class Assignment
+{
+    public string Npc { get; set; } = "";         // name or ID
+    public string Mode { get; set; } = "slot";    // slot | replace | add
+    public List<string> Clothing { get; set; } = new();
+    public List<string> Weapons { get; set; } = new();
+    public bool Enabled { get; set; } = true;
+
+    // Chance of each quality grade by name (see Quality); empty = the game's own quality.
+    public Dictionary<string, int> ClothingQuality { get; set; } = new();
+    public Dictionary<string, int> WeaponQuality { get; set; } = new();
+
+    public bool HasQuality() => ClothingQuality.Values.Any(v => v > 0) || WeaponQuality.Values.Any(v => v > 0);
+    public bool IsEmpty() => Clothing.Count == 0 && Weapons.Count == 0 && !HasQuality();
+
+    public Assignment Copy() => new()
+    {
+        Npc = Npc, Mode = Mode, Enabled = Enabled,
+        Clothing = new(Clothing), Weapons = new(Weapons),
+        ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality)
+    };
+}
+
+public sealed class Config
+{
+    public List<Assignment> Assignments { get; set; } = new();
+}
+
+record Loadout(List<(string Item, int Chance)> Clothing, List<(string Item, int Chance)> Weapons)
+{
+    public static Loadout Of(FcsRecord npc)
+    {
+        // A weapon's chance is its third value, where 0 means always.
+        return new(
+            Gear.References(npc, "clothing").Select(r => (r.TargetStringId, r.Value1)).ToList(),
+            Gear.References(npc, "weapons").Select(r => (r.TargetStringId, Gear.WeaponChance(r))).ToList());
+    }
+}
+
+// How an assignment changes an NPC's gear. Used both to apply it and to preview it.
+static class Gear
+{
+    const int Removed = int.MaxValue; // how a .mod marks a deleted reference
+
+    // Body parts in the order they are listed. The numbers are the game's "slot" values.
+    public static readonly (int Slot, string Name)[] Slots =
+    {
+        (3, "Head"), (4, "Eyes"), (11, "Neck"), (5, "Body armour"), (8, "Shirt"), (10, "Gloves"),
+        (6, "Legs"), (9, "Boots"), (14, "Belt"), (12, "Back")
+    };
+
+    public static int Slot(GameRecord item) => item.GetInt("slot", 5); // the game treats a missing slot as body
+
+    public static int WeaponChance(FcsReference r) => r.Value2 == 0 ? 100 : r.Value2;
+
+    public static IReadOnlyList<FcsReference> References(FcsRecord npc, string list) =>
+        npc.References.TryGetValue(list, out var refs) ? refs : Array.Empty<FcsReference>();
+
+    // The references to set on the NPC, given its original record. Items that cannot be resolved are left out.
+    public static List<(string List, FcsReference Change)> Changes(GameDatabase data, FcsRecord npc, Assignment a)
+    {
+        List<GameRecord> Resolve(List<string> items, FcsRecordType type) => items
+            .Select(x => Records.Find(data, x, type)).Where(f => f.Count == 1).Select(f => f[0]).ToList();
+
+        var changes = new List<(string, FcsReference)>();
+        var clothing = Resolve(a.Clothing, FcsRecordType.Armour);
+        var weapons = Resolve(a.Weapons, FcsRecordType.Weapon);
+        var mode = a.Mode.ToLowerInvariant();
+
+        if (clothing.Count > 0)
+        {
+            var slots = clothing.Select(Slot).ToHashSet();
+            var chance = 100;
+            foreach (var r in References(npc, "clothing"))
+            {
+                var item = data.Find(r.TargetStringId);
+                bool sameSlot = item is not null && slots.Contains(Slot(item));
+                if (mode == "replace" || (mode == "slot" && sameSlot))
+                    changes.Add(("clothing", new(r.TargetStringId, Removed, Removed, Removed)));
+                else if (mode == "add" && sameSlot)
+                    chance = Math.Max(chance, r.Value1);
+            }
+            foreach (var item in clothing)
+                changes.Add(("clothing", new(item.StringId, 1, chance, 0)));
+        }
+
+        if (weapons.Count > 0)
+        {
+            // Weapons are picked by absolute chance, in order, so the chances have to share 100: with 100 each,
+            // the first one would always win. Value 1 puts them with the weapons carried on the back.
+            int left = 100;
+            if (mode == "add")
+            {
+                var rivals = References(npc, "weapons").Where(r => r.Value0 > 0 && r.Value1 != 0
+                    && weapons.All(w => w.StringId != r.TargetStringId)).ToList();
+                int sum = Math.Max(100, rivals.Sum(WeaponChance)), count = rivals.Count + weapons.Count;
+                foreach (var r in rivals)
+                {
+                    int chance = Math.Max(1, WeaponChance(r) * 100 * rivals.Count / (sum * count));
+                    changes.Add(("weapons", new(r.TargetStringId, r.Value0, r.Value1, chance)));
+                }
+                left = Math.Max(weapons.Count, 100 * weapons.Count / count);
+            }
+            else
+            {
+                foreach (var r in References(npc, "weapons"))
+                    changes.Add(("weapons", new(r.TargetStringId, Removed, Removed, Removed)));
+            }
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                int chance = Math.Max(1, left / (weapons.Count - i));
+                changes.Add(("weapons", new(weapons[i].StringId, 1, 1, chance)));
+                left -= chance;
+            }
+        }
+        return changes;
+    }
+
+    // Leaves only the pieces to show among the alternatives of each slot the assignment fills.
+    public static void KeepOnly(GameDatabase data, FcsRecord npc, Assignment a, IReadOnlyCollection<string> shown)
+    {
+        var slots = a.Clothing.Select(data.Find).OfType<GameRecord>().Select(Slot).ToHashSet();
+        foreach (var r in References(npc, "clothing").ToList())
+            if (!shown.Contains(r.TargetStringId) && data.Find(r.TargetStringId) is { } item && slots.Contains(Slot(item)))
+                Set(npc, "clothing", new(r.TargetStringId, Removed, Removed, Removed));
+
+        if (a.Weapons.Count == 0) return;
+        foreach (var r in References(npc, "weapons").ToList())
+            Set(npc, "weapons", shown.Contains(r.TargetStringId)
+                ? new(r.TargetStringId, r.Value0, r.Value1, 100)
+                : new(r.TargetStringId, Removed, Removed, Removed));
+    }
+
+    public static void Set(FcsRecord record, string list, FcsReference change)
+    {
+        if (!record.References.TryGetValue(list, out var refs))
+            record.References[list] = refs = new List<FcsReference>();
+        refs.RemoveAll(r => r.TargetStringId == change.TargetStringId);
+        refs.Add(change);
+    }
+}
+
+static class Records
+{
+    // Match by ID first, then by name.
+    public static List<GameRecord> Find(GameDatabase data, string text, FcsRecordType type)
+    {
+        var all = data.OfType(type).ToList();
+        var found = all.Where(r => r.StringId == text).ToList();
+        return found.Count > 0 ? found : all.Where(r => string.Equals(
+            r.Name.Trim(), text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+}
+
+// The file lives outside the save games, so it applies to all of them.
+static class Store
+{
+    public static readonly string Folder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Meitou", "NpcWardrobe");
+
+    static string FilePath => Path.Combine(Folder, "assignments.json");
+
+    static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping // keeps apostrophes readable
+    };
+
+    public static void Write(string file, string text)
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(Path.Combine(Folder, file), text, new UTF8Encoding(true));
+    }
+
+    public static Config Load()
+    {
+        Directory.CreateDirectory(Folder);
+        if (!File.Exists(FilePath)) Save(ImportOldFile());
+        return JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Options) ?? new();
+    }
+
+    public static void Save(Config config)
+    {
+        Directory.CreateDirectory(Folder);
+        var temp = FilePath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(config, Options));
+        File.Move(temp, FilePath, true);
+    }
+
+    // One-time import of the v0.2 file (Spanish keys). The old file is left as is.
+    static Config ImportOldFile()
+    {
+        var config = new Config();
+        var old = Path.Combine(Folder, "asignaciones.json");
+        if (!File.Exists(old)) return config;
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(old), new JsonDocumentOptions
+            { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        if (!doc.RootElement.TryGetProperty("asignaciones", out var entries)) return config;
+
+        foreach (var e in entries.EnumerateArray())
+        {
+            string Text(string key, string fallback) =>
+                e.TryGetProperty(key, out var v) ? v.GetString() ?? fallback : fallback;
+            List<string> Strings(string key) => e.TryGetProperty(key, out var v)
+                ? v.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList()
+                : new();
+
+            config.Assignments.Add(new Assignment
+            {
+                Npc = Text("npc", ""),
+                Mode = Text("modo", "slot") switch
+                    { "reemplazar" => "replace", "agregar" => "add", _ => "slot" },
+                Clothing = Strings("ropa"),
+                Weapons = Strings("armas"),
+                Enabled = !e.TryGetProperty("activo", out var on) || on.GetBoolean()
+            });
+        }
+        return config;
+    }
+}

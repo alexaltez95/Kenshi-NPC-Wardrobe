@@ -1,0 +1,485 @@
+using System.Numerics;
+using Meitou.Data;
+using Meitou.Data.Fcs;
+using Meitou.Game.Ui;
+
+namespace NpcWardrobe;
+
+// Draws the editor window: NPC list or item picker | original gear | your assignment | preview.
+sealed partial class WardrobeWindow
+{
+    const int Row = 26;                 // height of a list row
+    const int Margin = 12, Gap = 16;
+    const int ToolbarY = 40, TitleY = 98, ListY = 126;
+
+    readonly record struct Column(int X, int Width);
+    Column left, original, mine, right;
+    int bottom;
+
+    // Fits the window to the screen and shares its width among the four columns.
+    (int Width, int Height) Measure(float screenWidth, float screenHeight)
+    {
+        int width = (int)Math.Clamp(screenWidth - 40, 1000, 1460), height = (int)Math.Clamp(screenHeight - 40, 560, 840);
+        int free = width - 2 * Margin - 3 * Gap;
+        left = new(Margin, free * 28 / 100);
+        original = new(left.X + left.Width + Gap, free * 22 / 100);
+        mine = new(original.X + original.Width + Gap, free * 25 / 100);
+        right = new(mine.X + mine.Width + Gap, free - left.Width - original.Width - mine.Width);
+        bottom = height - Margin;
+        return (width, height);
+    }
+
+    static UiPlacement At(float x, float y, float width, float height) => new(
+        new UiLength(width, 0), new UiLength(height, 0),
+        new UiLength(x, 0), new UiLength(y, 0), null, null);
+
+    UiNode Label(string id, string text, float x, float y, float width) =>
+        new(id, UiNodeKind.Label) { Text = text, Style = textStyle, Placement = At(x, y, width, 22) };
+
+    UiNode Button(string id, string text, string action, float x, float y, float width,
+        string argument = "", string? style = null) =>
+        new(id, UiNodeKind.Button)
+        {
+            Text = text, Action = action, Argument = argument,
+            Style = style ?? buttonStyle, Placement = At(x, y, width, 24)
+        };
+
+    UiNode TextBox(string id, string text, string action, float x, float y, float width, int length, string argument = "") =>
+        new(id, UiNodeKind.TextBox)
+        {
+            Text = text, Action = action, Argument = argument, MaxLength = length,
+            Style = rowStyle, Placement = At(x, y, width, 24)
+        };
+
+    // The search box of the first column, with a button that empties it.
+    void SearchBox(IList<UiNode> w, string id, string text, string action, string which)
+    {
+        w.Add(TextBox(id, text, action, left.X + 64, 70, left.Width - 96, 60));
+        w.Add(Button(id + ".clear", "X", clearFilter, left.X + left.Width - 28, 70, 28, which, centeredStyle));
+    }
+
+    // A list that ends on a whole row: the game squeezes the text of a row that is cut in half.
+    UiNode Scroll(string id, float x, float y, float width, float end) =>
+        new(id, UiNodeKind.ScrollView)
+        {
+            ScrollBar = true, ScrollStep = Row, Placement = At(x, y, width, MathF.Floor((end - y) / Row) * Row)
+        };
+
+    string ItemName(string id) => data.Find(id)?.Name ?? id;
+
+    // Cuts long names so they stay inside their column (about 8 px per character).
+    static string Fit(string text, int width)
+    {
+        int max = Math.Max(4, width / 8);
+        return text.Length <= max ? text : text[..(max - 3)] + "...";
+    }
+
+    // List of source mods to filter by, with how many records each one has.
+    void BuildModList(IList<UiNode> w, string id, IEnumerable<GameRecord> source, string action, int y)
+    {
+        var list = Scroll(id, left.X, y, left.Width, bottom);
+        int width = left.Width - 18, row = 1;
+        list.Children.Add(Button(id + ".all", "All mods", action, 0, 0, width, "", rowStyle));
+        foreach (var mod in source.GroupBy(r => r.DefinedBy).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Children.Add(Button($"{id}.{row}", Fit($"{mod.Key}  ({mod.Count()})", width), action,
+                0, row * Row, width, mod.Key, rowStyle));
+            row++;
+        }
+        w.Add(list);
+    }
+
+    // List of item types or materials, with how many of the source records each one has.
+    void BuildValueList(IList<UiNode> w, string id, IEnumerable<GameRecord> source, Func<GameRecord, int> value,
+        string[] names, string action, int y)
+    {
+        var counts = source.CountBy(value).ToDictionary();
+        var list = Scroll(id, left.X, y, left.Width, bottom);
+        int width = left.Width - 18;
+        list.Children.Add(Button(id + ".all", $"All  ({counts.Values.Sum()})", action, 0, 0, width, "", rowStyle));
+        for (int i = 0; i < names.Length; i++)
+            list.Children.Add(Button($"{id}.{i}", $"{names[i]}  ({counts.GetValueOrDefault(i)})", action,
+                0, (i + 1) * Row, width, i.ToString(), rowStyle));
+        w.Add(list);
+    }
+
+    // The game treats values outside the known range as the nearest known one.
+    static int ArmourClass(GameRecord r) => Math.Clamp(r.GetInt("class", 0), 0, ClassNames.Length - 1);
+    static int ArmourMaterial(GameRecord r) => Math.Clamp(r.GetInt("material type", 0), 0, MaterialNames.Length - 1);
+
+    static int WeaponType(GameRecord r)
+    {
+        int index = Array.IndexOf(WeaponCategories, r.GetInt("skill category", -1));
+        return index >= 0 ? index : WeaponTypeNames.Length - 1;
+    }
+
+    // One page of rows, plus the previous/next buttons at the bottom of the first column.
+    List<T> Page<T>(IList<UiNode> w, string id, List<T> matches, ref int page, string action)
+    {
+        int pages = Math.Max(1, (matches.Count + PageSize - 1) / PageSize), y = bottom - 24;
+        page = Math.Clamp(page, 0, pages - 1);
+        w.Add(Button(id + ".prev", "<", action, left.X, y, 40, "prev", centeredStyle));
+        w.Add(Label(id + ".page", $"Page {page + 1} / {pages}", left.X + 52, y, left.Width - 104));
+        w.Add(Button(id + ".next", ">", action, left.X + left.Width - 40, y, 40, "next", centeredStyle));
+        return matches.Skip(page * PageSize).Take(PageSize).ToList();
+    }
+
+    static bool Matches(GameRecord r, string filter, string? mod) =>
+        r.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) && (mod is null || r.DefinedBy == mod);
+
+    UiNode Build(float screenWidth, float screenHeight)
+    {
+        if (!IsOpen) return new UiNode("nw.closed", UiNodeKind.Panel) { Visible = false };
+
+        var (width, height) = Measure(screenWidth, screenHeight);
+        var window = new UiNode("nw.window", UiNodeKind.Panel)
+        {
+            Style = panelStyle,
+            Layer = UiOverlayLayer.Popup,
+            Pickable = true,
+            Placement = new UiPlacement(
+                new UiLength(width, 0), new UiLength(height, 0),
+                new UiLength(-width / 2, 0.5f), new UiLength(-height / 2, 0.5f), null, null)
+        };
+        var w = window.Children;
+        w.Add(Label("nw.title", "NPC Wardrobe", Margin, 8, left.Width));
+        w.Add(Button("nw.close", "Close", close, width - Margin - 80, 8, 80, "", centeredStyle));
+
+        switch (selected is null ? LeftPanel.Npcs : panel)
+        {
+            case LeftPanel.Npcs: BuildNpcs(w); break;
+            case LeftPanel.Quality: BuildQuality(w); break;
+            default: BuildPicker(w); break;
+        }
+
+        if (selected is null)
+        {
+            w.Add(Label("nw.help", "Pick an NPC from the list.", original.X, ToolbarY, 500));
+            return window;
+        }
+
+        var draft = Current(selected.StringId);
+        int span = width - Margin - original.X;
+        w.Add(Label("nw.name", Fit($"{selected.Name}   [{selected.StringId}]", span - 90), original.X, 8, span - 90));
+
+        // The toolbar shares the width of the last three columns.
+        var tools = new (string Id, string Text, string Action)[]
+        {
+            ("nw.mode", "Mode: " + draft.Mode, cycleMode),
+            ("nw.enabled", "Enabled: " + (draft.Enabled ? "yes" : "no"), toggle),
+            ("nw.addC", "Add clothing", addClothing), ("nw.addW", "Add weapon", addWeapon),
+            ("nw.quality", "Quality", editQuality), ("nw.save", "Save", save)
+        };
+        int each = (span - 8 * (tools.Length - 1)) / tools.Length;
+        for (int i = 0; i < tools.Length; i++)
+            w.Add(Button(tools[i].Id, tools[i].Text, tools[i].Action, original.X + i * (each + 8), ToolbarY, each, "", centeredStyle));
+        w.Add(Label("nw.status", status, original.X, 70, span));
+
+        BuildOriginal(w);
+        BuildAssignment(w, draft);
+        BuildPreview(w, draft);
+        return window;
+    }
+
+    void BuildNpcs(IList<UiNode> w)
+    {
+        int modified = saved.Keys.Union(drafts.Keys).Count(IsModified);
+        int half = (left.Width - 8) / 2;
+        w.Add(Button("nw.allNpcs", $"All NPCs ({npcs.Count})", showModified, left.X, ToolbarY, half, "no",
+            onlyModified ? rowStyle : buttonStyle));
+        w.Add(Button("nw.modified", $"Modified ({modified})", showModified, left.X + half + 8, ToolbarY, half, "yes",
+            onlyModified ? buttonStyle : rowStyle));
+        w.Add(Label("nw.searchLabel", "Search:", left.X, 70, 60));
+        SearchBox(w, "nw.npcSearch", npcFilter, filterNpcs, "npc");
+        w.Add(Button("nw.npcMod", Fit("Mod: " + (npcMod ?? "All"), left.Width), npcMods, left.X, 100, left.Width));
+
+        const int top = 132;
+        var source = onlyModified ? npcs.Where(r => IsModified(r.StringId)) : npcs;
+        if (choosingNpcMod)
+        {
+            BuildModList(w, "nw.npcModList", source, setNpcMod, top);
+            return;
+        }
+
+        var matches = source.Where(r => Matches(r, npcFilter, npcMod)).ToList();
+        var page = Page(w, "nw.npcPage", matches, ref npcPage, npcPaging);
+        var list = Scroll($"nw.npcs.{onlyModified}.{npcPage}", left.X, top, left.Width, bottom - 30);
+        int width = left.Width - 18, row = 0;
+        foreach (var npc in page)
+        {
+            var mark = drafts.ContainsKey(npc.StringId) ? "+ " : saved.ContainsKey(npc.StringId) ? "* " : "";
+            var note = onlyModified ? "  " + Summary(Current(npc.StringId)) : npc.GetBool("unique", false) ? "  (unique)" : "";
+            var name = Fit(mark + npc.Name, width - note.Length * 8);
+            list.Children.Add(Button("nw.npc." + row, name + note, selectNpc,
+                0, row * Row, width, npc.StringId, npc == selected ? buttonStyle : rowStyle));
+            row++;
+        }
+        if (row == 0)
+            list.Children.Add(Label("nw.none", onlyModified ? "No modified NPCs here." : "No NPCs found.", 0, 0, width));
+        w.Add(list);
+    }
+
+    static string Summary(Assignment a)
+    {
+        var parts = new List<string>();
+        if (a.Clothing.Count > 0) parts.Add($"{a.Clothing.Count} clothing");
+        if (a.Weapons.Count > 0) parts.Add($"{a.Weapons.Count} wpn");
+        if (a.HasQuality()) parts.Add("quality");
+        if (!a.Enabled) parts.Add("off");
+        return $"({string.Join(", ", parts)})";
+    }
+
+    // Items under one heading per body part, then the weapons. Weapon and unknown items have no body part.
+    List<(string Name, List<T> Items)> Grouped<T>(IEnumerable<T> clothing, IEnumerable<T> weapons, Func<T, string> id)
+    {
+        var bySlot = clothing.ToLookup(x => data.Find(id(x)) is { } r ? Gear.Slot(r) : -1);
+        var groups = Gear.Slots.Select(s => (s.Name, bySlot[s.Slot].ToList())).ToList();
+        groups.Add(("Other", bySlot.Where(g => Gear.Slots.All(s => s.Slot != g.Key)).SelectMany(g => g).ToList()));
+        groups.Add(("Weapons", weapons.ToList()));
+        return groups.Where(g => g.Item2.Count > 0).ToList();
+    }
+
+    // What the NPC had before this mod changed it.
+    void BuildOriginal(IList<UiNode> w)
+    {
+        var record = originals.TryGetValue(selected!.StringId, out var o) ? o : selected.ToFcsRecord();
+        var gear = Loadout.Of(record);
+        int width = original.Width - 18, y = 0, n = 0;
+        w.Add(Label("nw.original", "ORIGINAL (chance)", original.X, TitleY, original.Width));
+        var list = Scroll("nw.originalList." + selected.StringId, original.X, ListY, original.Width, bottom);
+        void Line(string text)
+        {
+            list.Children.Add(Label("nw.o." + n++, Fit(text, width), 0, y, width));
+            y += Row;
+        }
+
+        // The game stores one clothing grade and the chance of getting the next one.
+        int grade = Math.Clamp(record.Ints.GetValueOrDefault("armour grade", 1), 0, 5);
+        int upgrade = grade == 5 ? 0 : record.Ints.GetValueOrDefault("armour upgrade chance", 5);
+        Line("Clothing quality");
+        Line($"  {Quality.ClothingGrades[grade]}" + (upgrade > 0 ? $", {upgrade}% {Quality.ClothingGrades[grade + 1]}" : ""));
+        foreach (var (name, items) in Grouped(gear.Clothing, gear.Weapons, x => x.Item))
+        {
+            Line(name);
+            foreach (var (item, chance) in items) Line($"  {ItemName(item)}  ({chance})");
+        }
+        w.Add(list);
+    }
+
+    // Clicking a piece shows it in the preview instead of the others of its group; clicking it again takes it off.
+    void BuildAssignment(IList<UiNode> w, Assignment draft)
+    {
+        w.Add(Label("nw.mine", "YOUR ASSIGNMENT", mine.X, TitleY, mine.Width));
+        var list = Scroll("nw.assigned." + selected!.StringId, mine.X, ListY, mine.Width, bottom);
+        int width = mine.Width - 18, y = 0, n = 0;
+        void Line(string text)
+        {
+            list.Children.Add(Label("nw.a." + n++, Fit(text, width), 0, y, width));
+            y += Row;
+        }
+
+        if (draft.IsEmpty()) Line("Nothing yet.");
+        else if (preview.Available && draft.Clothing.Count + draft.Weapons.Count > 0) Line("Click a piece to preview it:");
+        foreach (var (name, items) in Grouped(draft.Clothing, draft.Weapons, x => x))
+        {
+            Line(items.Count > 1 ? $"{name}  (1 of {items.Count}, at random)" : name);
+            foreach (var item in items)
+            {
+                bool worn = Worn(selected.StringId, GroupOf(item), items.Where(x => GroupOf(x) == GroupOf(item))) == item;
+                list.Children.Add(Button("nw.wear." + n, Fit((worn ? "> " : "   ") + ItemName(item), width - 32), wear,
+                    0, y, width - 32, item, worn ? buttonStyle : rowStyle));
+                list.Children.Add(Button("nw.x." + n++, "X", remove, width - 28, y, 28, item, centeredStyle));
+                y += Row;
+            }
+        }
+
+        foreach (var (title, chances, grades) in new[]
+                 {
+                     ("Clothing quality", draft.ClothingQuality, Quality.ClothingGrades),
+                     ("Weapon quality", draft.WeaponQuality, Quality.WeaponGrades)
+                 })
+        {
+            int total = Quality.Total(chances, grades);
+            if (total == 0) continue;
+            Line(title);
+            foreach (var grade in grades.Where(g => Quality.Chance(chances, g) > 0))
+                Line($"  {grade}: {Quality.Chance(chances, grade) * 100f / total:0.#}%");
+        }
+        w.Add(list);
+    }
+
+    // The NPC wearing the assignment as it is now, saved or not: full body above, close-up below.
+    void BuildPreview(IList<UiNode> w, Assignment draft)
+    {
+        w.Add(Label("nw.previewTitle", preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW", right.X, TitleY, right.Width));
+        if (!preview.Available)
+        {
+            w.Add(Label("nw.previewOff", "Not available in this Meitou version", right.X, ListY, right.Width));
+            return;
+        }
+
+        var shown = draft.Clothing.Concat(draft.Weapons).GroupBy(GroupOf)
+            .Select(g => Worn(selected!.StringId, g.Key, g)).OfType<string>().ToList();
+        int size = Math.Min(right.Width, (bottom - ListY - 36) / 2), x = right.X + (right.Width - size) / 2;
+        int side = preview.CanTurn ? 44 : 0; // room for the turn buttons
+        Portrait(w, "nw.full", draft, shown, PreviewView.Full, x, ListY, size);
+        w.Add(Button("nw.closeUp", "Close-up: " + (closeUp == PreviewView.Upper ? "upper body" : "lower body"), cycleView,
+            x + side, ListY + size + 6, size - 2 * side, "", centeredStyle));
+        if (preview.CanTurn)
+        {
+            w.Add(Button("nw.turnLeft", "<", turn, x, ListY + size + 6, 40, "left", centeredStyle));
+            w.Add(Button("nw.turnRight", ">", turn, x + size - 40, ListY + size + 6, 40, "right", centeredStyle));
+        }
+        Portrait(w, "nw.close-up", draft, shown, closeUp, x, ListY + size + 36, size);
+    }
+
+    void Portrait(IList<UiNode> w, string id, Assignment draft, List<string> shown, PreviewView view, int x, int y, int size)
+    {
+        var portrait = preview.Portrait(selected!, draft, shown, view, out var state);
+        var frame = new UiNode(id + ".frame", UiNodeKind.Panel)
+        {
+            Style = pictureStyle, Placement = At(x, y, size, size),
+            Action = preview.CanTurn ? drag : "", Pointer = preview.CanTurn ? UiPointerEvents.Drag : UiPointerEvents.None
+        };
+        if (state == PreviewState.Ready)
+            frame.Children.Add(new UiNode(id, UiNodeKind.Image) { Portrait = portrait, Placement = At(0, 0, size, size) });
+        else
+            frame.Children.Add(Label(id + ".text", state == PreviewState.Loading ? "Loading..." : "No preview for this NPC",
+                12, 12, size - 24));
+        w.Add(frame);
+    }
+
+    void BuildQuality(IList<UiNode> w)
+    {
+        var draft = Current(selected!.StringId);
+        w.Add(Label("nw.qualityTitle", "QUALITY", left.X, ToolbarY, left.Width - 90));
+        w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
+        w.Add(Label("nw.qualityHelp1", "Chance of each quality, in %. Rolled for each piece.", left.X, 70, left.Width));
+        w.Add(Label("nw.qualityHelp2", "Empty: the game's own quality.", left.X, 92, left.Width));
+
+        int y = 126;
+        foreach (var (key, title, chances, grades) in new[]
+                 {
+                     ("c", "Clothing", draft.ClothingQuality, Quality.ClothingGrades),
+                     ("w", "Weapons", draft.WeaponQuality, Quality.WeaponGrades)
+                 })
+        {
+            int total = Quality.Total(chances, grades);
+            var sum = total is 0 or 100 ? "" : $"  (total {total}, scaled to 100)";
+            w.Add(Label("nw.q." + key, title + sum, left.X, y, left.Width - 90));
+            w.Add(Button("nw.qclear." + key, "Clear", clearQuality, left.X + left.Width - 80, y, 80, key, centeredStyle));
+            y += 30;
+            foreach (var grade in grades)
+            {
+                int chance = Quality.Chance(chances, grade);
+                w.Add(Label($"nw.q.{key}.{grade}", grade, left.X + 12, y, 140));
+                w.Add(TextBox($"nw.qbox.{key}.{grade}", chance == 0 ? "" : chance.ToString(), setQuality,
+                    left.X + 160, y, 60, 3, $"{key}:{grade}"));
+                w.Add(Label($"nw.qpct.{key}.{grade}", "%", left.X + 228, y, 30));
+                y += Row + 2;
+            }
+            y += 14;
+        }
+    }
+
+    void BuildPicker(IList<UiNode> w)
+    {
+        bool isWeapon = panel == LeftPanel.Weapons;
+        var source = isWeapon ? weapons : armour;
+        Func<GameRecord, int> typeOf = isWeapon ? WeaponType : ArmourClass;
+        var typeNames = isWeapon ? WeaponTypeNames : ClassNames;
+
+        // Each list counts what the other filters leave, so its numbers match the result of picking it.
+        IEnumerable<GameRecord> Filtered(ItemList except) => source.Where(r =>
+            Matches(r, itemFilter, except == ItemList.Mod ? null : itemMod)
+            && (except == ItemList.Type || typeFilter is null || typeOf(r) == typeFilter)
+            && (except == ItemList.Material || materialFilter is null || ArmourMaterial(r) == materialFilter));
+
+        var matches = Filtered(ItemList.None).ToList();
+        int half = (left.Width - 8) / 2;
+        w.Add(Label("nw.pickTitle", $"{(isWeapon ? "WEAPONS" : "CLOTHING")}: {matches.Count}", left.X, ToolbarY, left.Width - 90));
+        w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
+        w.Add(Label("nw.itemSearchLabel", "Search:", left.X, 70, 60));
+        SearchBox(w, "nw.itemSearch", itemFilter, filterItems, "item");
+        w.Add(Button("nw.itemMod", Fit("Mod: " + (itemMod ?? "All"), left.Width), itemMods, left.X, 100, left.Width));
+        w.Add(Button("nw.type", "Type: " + (typeFilter is { } t ? typeNames[t] : "All"), itemTypes,
+            left.X, 130, isWeapon ? left.Width : half));
+        if (!isWeapon)
+            w.Add(Button("nw.material", "Material: " + (materialFilter is { } m ? MaterialNames[m] : "All"),
+                armourMaterials, left.X + half + 8, 130, half));
+
+        const int top = 162;
+        switch (choosing)
+        {
+            case ItemList.Mod:
+                BuildModList(w, "nw.itemModList", Filtered(ItemList.Mod), setItemMod, top);
+                return;
+            case ItemList.Type:
+                BuildValueList(w, "nw.typeList", Filtered(ItemList.Type), typeOf, typeNames, setType, top);
+                return;
+            case ItemList.Material:
+                BuildValueList(w, "nw.materialList", Filtered(ItemList.Material), ArmourMaterial, MaterialNames, setMaterial, top);
+                return;
+        }
+
+        // Every section is a heading and, unless it is folded, its items by name. A lone section has nothing to fold.
+        var sections = matches.GroupBy(r => SectionOf(panel, r)).OrderBy(g => g.Key).ToList();
+        var names = SectionNames(panel);
+        bool canFold = sections.Count > 1;
+        var rows = new List<(int Section, GameRecord? Item)>();
+        foreach (var section in sections)
+        {
+            if (section.Key == jumpTo) itemPage = rows.Count / PageSize;
+            rows.Add((section.Key, null));
+            if (!canFold || !folded.Contains((panel, section.Key)))
+                rows.AddRange(section.Select(r => (section.Key, (GameRecord?)r)));
+        }
+        jumpTo = null;
+        if (canFold)
+        {
+            bool anyOpen = sections.Any(g => !folded.Contains((panel, g.Key)));
+            w.Add(Button("nw.foldAll", anyOpen ? "Collapse all" : "Expand all", foldAll,
+                left.X + left.Width - 196, ToolbarY, 108, anyOpen ? "fold" : "unfold", centeredStyle));
+        }
+
+        var draft = Current(selected!.StringId);
+        var page = Page(w, "nw.itemPage", rows, ref itemPage, itemPaging);
+        if (page.Count > 0 && page[0].Item is not null) page.Insert(0, (page[0].Section, null)); // section continues here
+        var repeated = page.Select(r => r.Item?.Name).OfType<string>().GroupBy(n => n)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var list = Scroll($"nw.items.{panel}.{itemPage}", left.X, top, left.Width, bottom - 30);
+        int width = left.Width - 18, row = 0;
+        foreach (var (section, item) in page)
+        {
+            if (item is null)
+            {
+                var sign = !canFold ? "" : folded.Contains((panel, section)) ? "+ " : "- ";
+                int count = sections.First(g => g.Key == section).Count();
+                list.Children.Add(Button("nw.section." + section, $"{sign}{names[section]}  ({count})", foldSection,
+                    0, row * Row, width, canFold ? section.ToString() : "", sectionStyle));
+            }
+            else
+            {
+                // The source mod is only shown to tell apart items that share a name.
+                var text = repeated.Contains(item.Name) ? $"{item.Name}  [{item.DefinedBy}]" : item.Name;
+                bool added = draft.Clothing.Contains(item.StringId) || draft.Weapons.Contains(item.StringId);
+                list.Children.Add(Button("nw.item." + row, Fit(text, width - 12), pick,
+                    12, row * Row, width - 12, item.StringId, added ? buttonStyle : rowStyle));
+            }
+            row++;
+        }
+        w.Add(list);
+    }
+
+    // Sections of the item picker, in the order they are listed.
+    static readonly string[] SlotNames = Gear.Slots.Select(s => s.Name).Append("Other").ToArray();
+
+    static string[] SectionNames(LeftPanel panel) => panel == LeftPanel.Weapons ? WeaponTypeNames : SlotNames;
+
+    static int SectionOf(LeftPanel panel, GameRecord item)
+    {
+        if (panel == LeftPanel.Weapons) return WeaponType(item);
+        int index = Array.FindIndex(Gear.Slots, s => s.Slot == Gear.Slot(item));
+        return index >= 0 ? index : SlotNames.Length - 1;
+    }
+}
