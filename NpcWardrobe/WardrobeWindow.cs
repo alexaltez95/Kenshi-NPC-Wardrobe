@@ -44,6 +44,7 @@ sealed partial class WardrobeWindow : IUiExtension
     // Saved outfits, by name. The open one shows its contents in the list.
     List<Outfit> outfits = new();
     string outfitName = "", outfitFilter = "", openOutfit = "";
+    bool choosingOutfit; // the list of outfits above the assignment is open
 
     // Which assigned piece the preview wears, per NPC and group (see GroupOf); null = none. Not saved.
     readonly Dictionary<(string Npc, string Group), string?> choices = new();
@@ -66,7 +67,8 @@ sealed partial class WardrobeWindow : IUiExtension
     string filterNpcs = "", filterItems = "", selectNpc = "", close = "", cycleMode = "",
         toggle = "", addClothing = "", addWeapon = "", cancel = "", cycleView = "", showModified = "", editQuality = "", setQuality = "", clearQuality = "",
         wear = "", pick = "", remove = "", save = "";
-    string editOutfits = "", nameOutfit = "", filterOutfits = "", saveOutfit = "", showOutfit = "", applyOutfit = "", deleteOutfit = "";
+    string editOutfits = "", nameOutfit = "", filterOutfits = "", saveOutfit = "", showOutfit = "", applyOutfit = "", deleteOutfit = "",
+        chooseOutfit = "", saveAll = "";
 
     public string Id => "npcwardrobe.window";
     public int ApiVersion => 1;
@@ -143,25 +145,26 @@ sealed partial class WardrobeWindow : IUiExtension
         return draft;
     }
 
-    void Save()
+    void Save(params string[] ids)
     {
-        if (selected is null) return;
-        var id = selected.StringId;
-        var draft = Draft(id).Copy();
         try
         {
             config = Store.Load(); // re-read so manual edits are not lost
-            var index = config.Assignments.FindIndex(a =>
+            foreach (var id in ids)
             {
-                var found = Records.Find(data, a.Npc, FcsRecordType.Character);
-                return found.Count == 1 && found[0].StringId == id;
-            });
-            if (index >= 0) config.Assignments.RemoveAt(index);
-            if (!draft.IsEmpty()) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
+                var draft = Draft(id).Copy();
+                var index = config.Assignments.FindIndex(a =>
+                {
+                    var found = Records.Find(data, a.Npc, FcsRecordType.Character);
+                    return found.Count == 1 && found[0].StringId == id;
+                });
+                if (index >= 0) config.Assignments.RemoveAt(index);
+                if (!draft.IsEmpty()) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
+            }
             Store.Save(config);
-            drafts.Remove(id);
+            foreach (var id in ids) drafts.Remove(id);
             Reload();
-            status = "Saved. Now IMPORT your save, no restart needed (loading is not enough).";
+            status = (ids.Length > 1 ? $"Saved {ids.Length} NPCs." : "Saved.") + " Now IMPORT your save, no restart needed (loading is not enough).";
         }
         catch (Exception e)
         {
@@ -403,7 +406,8 @@ sealed partial class WardrobeWindow : IUiExtension
             d.Clothing.Remove(c.Argument);
             d.Weapons.Remove(c.Argument);
         }));
-        save = ui.RegisterAction("save", c => Save());
+        save = ui.RegisterAction("save", c => { if (selected is not null) Save(selected.StringId); });
+        saveAll = ui.RegisterAction("saveAll", c => Save(drafts.Keys.ToArray()));
 
         editOutfits = ui.RegisterAction("editOutfits", c => panel = LeftPanel.Outfits);
         nameOutfit = ui.RegisterAction("nameOutfit", c => outfitName = c.Text ?? "");
@@ -411,6 +415,7 @@ sealed partial class WardrobeWindow : IUiExtension
         saveOutfit = ui.RegisterAction("saveOutfit", c => SaveOutfit());
         showOutfit = ui.RegisterAction("showOutfit", c => openOutfit = openOutfit == c.Argument ? "" : c.Argument);
         applyOutfit = ui.RegisterAction("applyOutfit", c => ApplyOutfit(c.Argument));
+        chooseOutfit = ui.RegisterAction("chooseOutfit", c => choosingOutfit = !choosingOutfit);
         deleteOutfit = ui.RegisterAction("deleteOutfit", c => DeleteOutfit(c.Argument));
 
         ui.Contribute(UiSlots.Overlay, frame =>

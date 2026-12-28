@@ -174,7 +174,10 @@ sealed partial class WardrobeWindow
         int each = (span - 8 * (tools.Length - 1)) / tools.Length;
         for (int i = 0; i < tools.Length; i++)
             w.Add(Button(tools[i].Id, tools[i].Text, tools[i].Action, original.X + i * (each + 8), ToolbarY, each, "", centeredStyle));
-        w.Add(Label("nw.status", status, original.X, 70, span));
+        bool others = drafts.Keys.Any(id => id != selected.StringId); // unsaved changes that Save would leave out
+        w.Add(Label("nw.status", status, original.X, 70, others ? span - 148 : span));
+        if (others)
+            w.Add(Button("nw.saveAll", $"Save all ({drafts.Count})", saveAll, original.X + span - 140, 70, 140, "", centeredStyle));
 
         BuildOriginal(w);
         BuildAssignment(w, draft);
@@ -279,15 +282,24 @@ sealed partial class WardrobeWindow
     void BuildAssignment(IList<UiNode> w, Assignment draft)
     {
         w.Add(Label("nw.mine", "YOUR ASSIGNMENT", mine.X, TitleY, mine.Width));
-        var list = Scroll("nw.assigned." + selected!.StringId, mine.X, ListY, mine.Width, bottom);
         int width = mine.Width - 18, y = 0, n = 0;
+        var following = draft.Outfit == "" ? "none" : draft.Outfit;
+        w.Add(Button("nw.chooseOutfit", Fit("Outfit: " + following, width - 80) + (choosingOutfit ? "  [close]" : "  [change]"),
+            chooseOutfit, mine.X, ListY, width));
+        const int top = ListY + Row + 4;
+        if (choosingOutfit)
+        {
+            BuildOutfitChoice(w, draft, top);
+            return;
+        }
+
+        var list = Scroll("nw.assigned." + selected!.StringId, mine.X, top, mine.Width, bottom);
         void Line(string text)
         {
             list.Children.Add(Label("nw.a." + n++, Fit(text, width), 0, y, width));
             y += Row;
         }
 
-        if (draft.Outfit != "") Line("Outfit: " + draft.Outfit);
         if (draft.IsEmpty()) Line("Nothing yet.");
         else if (preview.Available && draft.Clothing.Count + draft.Weapons.Count > 0) Line("Click a piece to preview it:");
         foreach (var (name, items) in Grouped(draft.Clothing, draft.Weapons, x => x))
@@ -304,6 +316,22 @@ sealed partial class WardrobeWindow
         }
 
         foreach (var line in QualityLines(draft)) Line(line);
+        w.Add(list);
+    }
+
+    // Stays open after a choice, to go from NPC to NPC in the first column and pick an outfit for each one.
+    void BuildOutfitChoice(IList<UiNode> w, Assignment draft, int top)
+    {
+        var list = Scroll("nw.outfitChoice", mine.X, top, mine.Width, bottom);
+        int width = mine.Width - 18, row = 0;
+        foreach (var outfit in outfits)
+        {
+            bool current = outfit.IsNamed(draft.Outfit);
+            list.Children.Add(Button("nw.choice." + row, Fit((current ? "> " : "   ") + outfit.Name, width), applyOutfit,
+                0, row * Row, width, outfit.Name, current ? buttonStyle : rowStyle));
+            row++;
+        }
+        if (row == 0) list.Children.Add(Label("nw.noChoice", "No outfits saved yet.", 0, 0, width));
         w.Add(list);
     }
 
