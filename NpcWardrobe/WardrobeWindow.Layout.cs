@@ -312,7 +312,7 @@ sealed partial class WardrobeWindow
             Line(items.Count > 1 ? $"{name}  (1 of {items.Count}, at random)" : name);
             foreach (var item in items)
             {
-                bool worn = Worn(selected.StringId, GroupOf(item), items.Where(x => GroupOf(x) == GroupOf(item))) == item;
+                bool worn = (Trying is null || GroupOf(Trying) != GroupOf(item)) && Worn(selected.StringId, GroupOf(item), items.Where(x => GroupOf(x) == GroupOf(item))) == item;
                 list.Children.Add(Button("nw.wear." + n, Fit((worn ? "> " : "   ") + ItemName(item), width - 32), wear,
                     0, y, width - 32, item, worn ? buttonStyle : rowStyle));
                 list.Children.Add(Button("nw.x." + n++, "X", remove, width - 28, y, 28, item, centeredStyle));
@@ -387,7 +387,8 @@ sealed partial class WardrobeWindow
     // The NPC wearing the assignment as it is now, saved or not: full body above, close-up below.
     void BuildPreview(IList<UiNode> w, Assignment draft)
     {
-        w.Add(Label("nw.previewTitle", preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW", right.X, TitleY, right.Width));
+        var title = Trying is { } item ? "TRYING: " + ItemName(item) : preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW";
+        w.Add(Label("nw.previewTitle", Fit(title, right.Width), right.X, TitleY, right.Width));
         if (!preview.Available)
         {
             w.Add(Label("nw.previewOff", "Not available in this Meitou version", right.X, ListY, right.Width));
@@ -396,6 +397,7 @@ sealed partial class WardrobeWindow
 
         var shown = draft.Clothing.Concat(draft.Weapons).GroupBy(GroupOf)
             .Select(g => Worn(selected!.StringId, g.Key, g)).OfType<string>().ToList();
+        if (Trying is { } tried) (draft, shown) = WithTried(draft, shown, tried);
         int size = Math.Min(right.Width, (bottom - ListY - 36) / 2), x = right.X + (right.Width - size) / 2;
         int side = preview.CanTurn ? 44 : 0; // room for the turn buttons
         Portrait(w, "nw.full", draft, shown, PreviewView.Full, x, ListY, size);
@@ -407,6 +409,16 @@ sealed partial class WardrobeWindow
             w.Add(Button("nw.turnRight", ">", turn, x + size - 40, ListY + size + 6, 40, "right", centeredStyle));
         }
         Portrait(w, "nw.close-up", draft, shown, closeUp, x, ListY + size + 36, size);
+    }
+
+    // The gear as it would look after adding an item: a copy, so the assignment does not change.
+    (Assignment Draft, List<string> Shown) WithTried(Assignment draft, List<string> shown, string item)
+    {
+        var copy = draft.Copy();
+        copy.Enabled = true;
+        var items = data.Find(item)?.Type == FcsRecordType.Weapon ? copy.Weapons : copy.Clothing;
+        if (!items.Contains(item)) items.Add(item);
+        return (copy, shown.Where(x => GroupOf(x) != GroupOf(item)).Append(item).ToList());
     }
 
     void Portrait(IList<UiNode> w, string id, Assignment draft, List<string> shown, PreviewView view, int x, int y, int size)
@@ -595,8 +607,12 @@ sealed partial class WardrobeWindow
                 // The source mod is only shown to tell apart items that share a name.
                 var text = repeated.Contains(item.Name) ? $"{item.Name}  [{item.DefinedBy}]" : item.Name;
                 bool added = draft.Clothing.Contains(item.StringId) || draft.Weapons.Contains(item.StringId);
-                list.Children.Add(Button("nw.item." + row, Fit(text, width - 12), pick,
-                    12, row * Row, width - 12, item.StringId, added ? buttonStyle : rowStyle));
+                const int addWidth = 60;
+                int nameWidth = width - 12 - addWidth - 4;
+                list.Children.Add(Button("nw.item." + row, Fit((item.StringId == Trying ? "> " : "") + text, nameWidth), tryOn,
+                    12, row * Row, nameWidth, item.StringId, added ? buttonStyle : rowStyle));
+                list.Children.Add(Button("nw.add." + row, added ? "Added" : "Add", pick,
+                    width - addWidth, row * Row, addWidth, item.StringId, centeredStyle));
             }
             row++;
         }

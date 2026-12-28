@@ -53,6 +53,7 @@ sealed partial class WardrobeWindow : IUiExtension
 
     // Which assigned piece the preview wears, per NPC and group (see GroupOf); null = none. Not saved.
     readonly Dictionary<(string Npc, string Group), string?> choices = new();
+    string? trying; // item of the picker that only the preview wears, without assigning it
     string? npcMod, itemMod; // null = all mods
     int? typeFilter, materialFilter; // null = all
     enum ItemList { None, Mod, Type, Material }
@@ -71,7 +72,7 @@ sealed partial class WardrobeWindow : IUiExtension
          rowStyle = "", buttonStyle = "", textStyle = "";
     string filterNpcs = "", filterItems = "", selectNpc = "", close = "", cycleMode = "",
         toggle = "", addClothing = "", addWeapon = "", cancel = "", cycleView = "", showModified = "", editQuality = "", setQuality = "", clearQuality = "",
-        wear = "", pick = "", remove = "", save = "";
+        wear = "", tryOn = "", pick = "", remove = "", save = "";
     string editOutfits = "", nameOutfit = "", filterOutfits = "", saveOutfit = "", newOutfit = "", saveNewOutfit = "",
         renameOutfit = "", saveOutfitName = "", cancelName = "", editOutfit = "", cancelEdit = "", showOutfit = "", applyOutfit = "", deleteOutfit = "",
         chooseOutfit = "", saveAll = "";
@@ -138,6 +139,8 @@ sealed partial class WardrobeWindow : IUiExtension
 
     // Pieces that compete for the same place: one body part, or all the weapons.
     string GroupOf(string item) => data.Find(item) is { Type: FcsRecordType.Armour } r ? "slot" + Gear.Slot(r) : "weapon";
+
+    string? Trying => panel is LeftPanel.Clothing or LeftPanel.Weapons ? trying : null;
 
     // The piece of a group the preview wears: the chosen one, or the first.
     string? Worn(string npc, string group, IEnumerable<string> items)
@@ -490,13 +493,21 @@ sealed partial class WardrobeWindow : IUiExtension
             if (selected is null) return;
             var draft = Shown;
             var group = GroupOf(c.Argument);
+            if (Trying is { } tried && GroupOf(tried) == group) // back from the item being tried
+            {
+                trying = null;
+                choices[(selected.StringId, group)] = c.Argument;
+                return;
+            }
             var worn = Worn(selected.StringId, group, draft.Clothing.Concat(draft.Weapons).Where(x => GroupOf(x) == group));
             choices[(selected.StringId, group)] = worn == c.Argument ? null : c.Argument;
         });
         cancel = ui.RegisterAction("cancel", c => panel = LeftPanel.Npcs);
+        tryOn = ui.RegisterAction("tryOn", c => trying = trying == c.Argument ? null : c.Argument);
         pick = ui.RegisterAction("pick", c =>
         {
             if (selected is null) return;
+            trying = null;
             choices[(selected.StringId, GroupOf(c.Argument))] = c.Argument;
             var current = Shown;
             if (current.Clothing.Contains(c.Argument) || current.Weapons.Contains(c.Argument)) return;
@@ -561,6 +572,7 @@ sealed partial class WardrobeWindow : IUiExtension
     {
         if (selected is null) return;
         panel = items;
+        trying = null;
         itemFilter = "";
         itemMod = null;
         typeFilter = materialFilter = null;

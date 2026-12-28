@@ -11,7 +11,7 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
   - **add** keeps the original gear as alternatives.
 - Search, and filter by mod, type and material.
 - Set a chance for each quality grade, for clothing and for weapons.
-- Preview the NPC and turn it around.
+- Preview the NPC, turn it around, and try items on before adding them.
 - See a list of the NPCs you have modified.
 - Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
 
@@ -38,7 +38,7 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 ## Use
 
 1. Press **N** in game.
-2. Pick an NPC and add items.
+2. Pick an NPC, then click **Add clothing** or **Add weapon**. Clicking an item's name only shows it in the preview; the **Add** button of its row assigns it.
 3. Click **Save**.
 4. Import your save. No restart is needed, and loading is not enough.
 
