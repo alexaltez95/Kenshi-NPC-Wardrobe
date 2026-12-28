@@ -14,6 +14,9 @@ public sealed class Assignment
     public List<string> Weapons { get; set; } = new();
     public bool Enabled { get; set; } = true;
 
+    // Name of the outfit this NPC follows, or empty. The gear above is then a copy of it, used if the outfit is missing.
+    public string Outfit { get; set; } = "";
+
     // Chance of each quality grade by name (see Quality); empty = the game's own quality.
     public Dictionary<string, int> ClothingQuality { get; set; } = new();
     public Dictionary<string, int> WeaponQuality { get; set; } = new();
@@ -23,7 +26,7 @@ public sealed class Assignment
 
     public Assignment Copy() => new()
     {
-        Npc = Npc, Mode = Mode, Enabled = Enabled,
+        Npc = Npc, Mode = Mode, Enabled = Enabled, Outfit = Outfit,
         Clothing = new(Clothing), Weapons = new(Weapons),
         ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality)
     };
@@ -34,7 +37,7 @@ public sealed class Config
     public List<Assignment> Assignments { get; set; } = new();
 }
 
-// A named set of gear that can be applied to any NPC.
+// A named set of gear. NPCs it is applied to follow it: they change when it does.
 public sealed class Outfit
 {
     public string Name { get; set; } = "";
@@ -50,11 +53,24 @@ public sealed class Outfit
         ClothingQuality = new(a.ClothingQuality), WeaponQuality = new(a.WeaponQuality)
     };
 
-    public Assignment For(string npc) => new()
+    public bool IsNamed(string name) => string.Equals(Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    public void ApplyTo(Assignment a)
     {
-        Npc = npc, Mode = Mode, Clothing = new(Clothing), Weapons = new(Weapons),
-        ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality)
-    };
+        a.Outfit = Name;
+        a.Mode = Mode;
+        a.Clothing = new(Clothing);
+        a.Weapons = new(Weapons);
+        a.ClothingQuality = new(ClothingQuality);
+        a.WeaponQuality = new(WeaponQuality);
+    }
+
+    // Brings assignments that follow an outfit up to date.
+    public static void Update(IEnumerable<Assignment> assignments, List<Outfit> outfits)
+    {
+        foreach (var a in assignments.Where(a => a.Outfit != ""))
+            outfits.Find(o => o.IsNamed(a.Outfit))?.ApplyTo(a);
+    }
 }
 
 record Loadout(List<(string Item, int Chance)> Clothing, List<(string Item, int Chance)> Weapons)
@@ -244,7 +260,10 @@ static class Store
     {
         Directory.CreateDirectory(Folder);
         if (!File.Exists(FilePath)) Save(ImportOldFile());
-        return JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Options) ?? new();
+        var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Options) ?? new();
+        try { Outfit.Update(config.Assignments, LoadOutfits()); }
+        catch (JsonException) { } // the window reports it; the NPCs keep the copy of their outfit
+        return config;
     }
 
     public static void Save(Config config) => Save(FilePath, config);

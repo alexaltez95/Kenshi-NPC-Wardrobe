@@ -46,6 +46,8 @@ If an import does not show a change, restart the game and import again.
 
 To reuse a set, open **Outfits**, type a name and click **Save outfit**. On another NPC, open **Outfits**, pick it, click **Apply outfit** and then **Save**.
 
+NPCs keep following the outfit you applied: when you change it, all of them get the new version on the next import. To change an outfit, edit any NPC that uses it, open **Outfits** and click **Save outfit** twice. If you only click **Save**, that NPC keeps its own gear and stops following the outfit. Deleting an outfit leaves its NPCs as they are.
+
 ## Files
 
 Your assignments are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. Saved outfits are in `outfits.json` in the same folder.

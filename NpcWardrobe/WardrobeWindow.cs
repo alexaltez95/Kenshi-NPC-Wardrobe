@@ -170,15 +170,27 @@ sealed partial class WardrobeWindow : IUiExtension
         }
     }
 
-    static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    // How many saved NPCs follow an outfit.
+    int Followers(Outfit outfit) => saved.Values.Count(a => outfit.IsNamed(a.Outfit));
 
     // Reads the outfits again, so manual edits are not lost, and saves them if the change returns true.
+    // NPCs that follow an outfit get its new gear, or keep the last one on their own if it is gone.
     bool ChangeOutfits(Func<List<Outfit>, bool> change)
     {
         try
         {
             var list = Store.LoadOutfits();
-            if (change(list)) Store.SaveOutfits(list);
+            if (change(list))
+            {
+                config = Store.Load(); // with the outfits as they were
+                Release(config.Assignments, list);
+                Outfit.Update(config.Assignments, list);
+                Store.Save(config);
+                Store.SaveOutfits(list);
+                Release(drafts.Values, list);
+                Outfit.Update(drafts.Values, list);
+                Reload();
+            }
             outfits = list.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
             return true;
         }
@@ -188,6 +200,11 @@ sealed partial class WardrobeWindow : IUiExtension
             log("NpcWardrobe: " + e);
             return false;
         }
+    }
+
+    static void Release(IEnumerable<Assignment> assignments, List<Outfit> outfits)
+    {
+        foreach (var a in assignments.Where(a => !outfits.Any(o => o.IsNamed(a.Outfit)))) a.Outfit = "";
     }
 
     // True on the second click, while the question that the first one asked is still shown.
@@ -205,16 +222,26 @@ sealed partial class WardrobeWindow : IUiExtension
         var name = outfitName.Trim();
         if (draft.IsEmpty()) status = "Nothing to save: add clothing, weapons or a quality first.";
         else if (name == "") status = "Type a name for the outfit first.";
-        else if (!outfits.Any(o => SameName(o.Name, name))
-            || Confirmed($"\"{name}\" already exists. Click Save outfit again to replace it."))
+        else if (outfits.Find(o => o.IsNamed(name)) is not { } old
+            || Confirmed($"\"{name}\" already exists (NPCs using it: {Followers(old)}). Click Save outfit again to replace it."))
         {
+            var outfit = Outfit.From(name, draft);
             if (!ChangeOutfits(list =>
                 {
-                    list.RemoveAll(o => SameName(o.Name, name));
-                    list.Add(Outfit.From(name, draft));
+                    list.RemoveAll(o => o.IsNamed(name));
+                    list.Add(outfit);
                     return true;
                 })) return;
-            status = $"Outfit \"{name}\" saved.";
+
+            // This NPC now has the same gear, so it follows the outfit too: already saved like that, or once it is saved.
+            var id = selected.StringId;
+            bool follows = saved.TryGetValue(id, out var a) && outfit.IsNamed(a.Outfit) && a.Enabled == draft.Enabled;
+            if (follows) drafts.Remove(id);
+            else Draft(id).Outfit = name;
+            int followers = Followers(outfit);
+            status = $"Outfit \"{name}\" saved."
+                + (followers > 0 ? $" NPCs updated: {followers}. IMPORT your save to see it." : "")
+                + (follows ? "" : " Click Save to use it on this NPC.");
             openOutfit = name;
             outfitName = outfitFilter = "";
         }
@@ -224,13 +251,15 @@ sealed partial class WardrobeWindow : IUiExtension
     void ApplyOutfit(string name)
     {
         if (selected is null || outfits.Find(o => o.Name == name) is not { } outfit) return;
-        drafts[selected.StringId] = outfit.For(selected.StringId);
+        var draft = new Assignment { Npc = selected.StringId };
+        outfit.ApplyTo(draft);
+        drafts[selected.StringId] = draft;
         status = $"Outfit \"{name}\" applied. Click Save to keep it.";
     }
 
     void DeleteOutfit(string name)
     {
-        if (!Confirmed($"Click Delete again to delete \"{name}\". NPCs that use it keep their gear.")) return;
+        if (!Confirmed($"Click Delete again to delete \"{name}\". NPCs using it keep their gear.")) return;
         if (ChangeOutfits(list => list.RemoveAll(o => o.Name == name) > 0)) status = $"Outfit \"{name}\" deleted.";
     }
 
@@ -322,7 +351,7 @@ sealed partial class WardrobeWindow : IUiExtension
         close = ui.RegisterAction("close", c => IsOpen = false);
         cycleMode = ui.RegisterAction("cycleMode", c => Change(d =>
             d.Mode = d.Mode.ToLowerInvariant() switch { "slot" => "replace", "replace" => "add", _ => "slot" }));
-        toggle = ui.RegisterAction("toggleEnabled", c => Change(d => d.Enabled = !d.Enabled));
+        toggle = ui.RegisterAction("toggleEnabled", c => Change(d => d.Enabled = !d.Enabled, isGear: false));
         addClothing = ui.RegisterAction("addClothing", c => StartPicking(LeftPanel.Clothing));
         addWeapon = ui.RegisterAction("addWeapon", c => StartPicking(LeftPanel.Weapons));
         cycleView = ui.RegisterAction("cycleView", c =>
@@ -409,10 +438,17 @@ sealed partial class WardrobeWindow : IUiExtension
 
     void Toggle(ItemList list) => choosing = choosing == list ? ItemList.None : list;
 
-    void Change(Action<Assignment> change)
+    void Change(Action<Assignment> change, bool isGear = true)
     {
         if (selected is null) return;
-        change(Draft(selected.StringId));
+        var draft = Draft(selected.StringId);
+        change(draft);
         status = "Unsaved changes";
+        if (!isGear || draft.Outfit == "") return;
+
+        // Different gear from the outfit: the NPC stops following it, unless the change is saved to the outfit.
+        outfitName = draft.Outfit;
+        draft.Outfit = "";
+        status = $"No longer follows \"{outfitName}\". Save: only this NPC. Outfits > Save outfit: every NPC using it.";
     }
 }

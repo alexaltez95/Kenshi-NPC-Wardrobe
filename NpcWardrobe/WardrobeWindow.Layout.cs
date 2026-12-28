@@ -223,9 +223,13 @@ sealed partial class WardrobeWindow
     static string Summary(Assignment a)
     {
         var parts = new List<string>();
-        if (a.Clothing.Count > 0) parts.Add($"{a.Clothing.Count} clothing");
-        if (a.Weapons.Count > 0) parts.Add($"{a.Weapons.Count} wpn");
-        if (a.HasQuality()) parts.Add("quality");
+        if (a.Outfit != "") parts.Add("outfit: " + Fit(a.Outfit, 120));
+        else
+        {
+            if (a.Clothing.Count > 0) parts.Add($"{a.Clothing.Count} clothing");
+            if (a.Weapons.Count > 0) parts.Add($"{a.Weapons.Count} wpn");
+            if (a.HasQuality()) parts.Add("quality");
+        }
         if (!a.Enabled) parts.Add("off");
         return $"({string.Join(", ", parts)})";
     }
@@ -283,6 +287,7 @@ sealed partial class WardrobeWindow
             y += Row;
         }
 
+        if (draft.Outfit != "") Line("Outfit: " + draft.Outfit);
         if (draft.IsEmpty()) Line("Nothing yet.");
         else if (preview.Available && draft.Clothing.Count + draft.Weapons.Count > 0) Line("Click a piece to preview it:");
         foreach (var (name, items) in Grouped(draft.Clothing, draft.Weapons, x => x))
@@ -407,7 +412,9 @@ sealed partial class WardrobeWindow
         int width = left.Width - 18, y = 0, n = 0;
         foreach (var outfit in outfits.Where(o => o.Name.Contains(outfitFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
-            var gear = outfit.For("");
+            var gear = new Assignment();
+            outfit.ApplyTo(gear);
+            gear.Outfit = ""; // to list the contents
             bool open = outfit.Name == openOutfit;
             var note = "  " + Summary(gear);
             list.Children.Add(Button("nw.outfit." + n++, Fit((open ? "- " : "+ ") + outfit.Name, width - note.Length * 8) + note,
@@ -423,6 +430,7 @@ sealed partial class WardrobeWindow
             list.Children.Add(Button("nw.applyOutfit", "Apply outfit", applyOutfit, 12, y, 120, outfit.Name, centeredStyle));
             list.Children.Add(Button("nw.deleteOutfit", "Delete", deleteOutfit, width - 80, y, 80, outfit.Name, centeredStyle));
             y += Row;
+            Line($"NPCs using it: {Followers(outfit)}");
             Line("Mode: " + outfit.Mode);
             foreach (var (name, items) in Grouped(outfit.Clothing, outfit.Weapons, x => x))
             {
