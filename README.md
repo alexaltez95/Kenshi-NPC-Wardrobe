@@ -11,6 +11,7 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
   - **add** keeps the original gear as alternatives.
 - Search, and filter by mod, type and material.
 - Set a chance for each quality grade, for clothing and for weapons.
+- Give each piece a weight, so that some are picked more often than others, and preview random combinations.
 - Preview the NPC, turn it around, and try items on before adding them.
 - See a list of the NPCs you have modified.
 - Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
@@ -44,9 +45,15 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 
 If an import does not show a change, restart the game and import again.
 
+### Weights and random combinations
+
+When a slot has several pieces, the NPC gets one of them at random. Each piece has a weight, and the resulting chance is shown beside it: a piece with weight 100 is picked ten times as often as one with weight 10. The default is 100; 0 or empty means never. Weapons work the same way, but any weapon that can be picked has a chance of at least 1%. Weights are saved in outfits.
+
+**Randomize**, above the preview, shows a random combination of what the NPC can get, picked with the same rules the game uses. Click it again for another one. It does not change the assignment.
+
 ### Outfits
 
-An outfit is a named set of clothing, weapons, quality and mode that several NPCs can share. NPCs follow the outfit you apply to them: when the outfit changes, all of them get the new version on the next import.
+An outfit is a named set of clothing, weapons, weights, quality and mode that several NPCs can share. NPCs follow the outfit you apply to them: when the outfit changes, all of them get the new version on the next import.
 
 Under YOUR ASSIGNMENT:
 

@@ -183,8 +183,8 @@ sealed partial class WardrobeWindow
             w.Add(Button("nw.saveAll", $"Save all ({drafts.Count})", saveAll, original.X + span - 140, 70, 140, "", centeredStyle));
 
         BuildOriginal(w);
-        BuildAssignment(w, draft);
         BuildPreview(w, draft);
+        BuildAssignment(w, draft);
         return window;
     }
 
@@ -251,13 +251,15 @@ sealed partial class WardrobeWindow
     }
 
     // What the NPC had before this mod changed it.
+    FcsRecord OriginalGear() => originals.TryGetValue(selected!.StringId, out var o) ? o : selected.ToFcsRecord();
+
     void BuildOriginal(IList<UiNode> w)
     {
-        var record = originals.TryGetValue(selected!.StringId, out var o) ? o : selected.ToFcsRecord();
+        var record = OriginalGear();
         var gear = Loadout.Of(record);
         int width = original.Width - 18, y = 0, n = 0;
         w.Add(Label("nw.original", "ORIGINAL (chance)", original.X, TitleY, original.Width));
-        var list = Scroll("nw.originalList." + selected.StringId, original.X, ListY, original.Width, bottom);
+        var list = Scroll("nw.originalList." + selected!.StringId, original.X, ListY, original.Width, bottom);
         void Line(string text)
         {
             list.Children.Add(Label("nw.o." + n++, Fit(text, width), 0, y, width));
@@ -305,16 +307,28 @@ sealed partial class WardrobeWindow
             y += Row;
         }
 
+        var chances = Gear.Chances(data, OriginalGear(), draft);
         if (draft.IsEmpty()) Line("Nothing yet.");
         else if (preview.Available && draft.Clothing.Count + draft.Weapons.Count > 0) Line("Click a piece to preview it:");
         foreach (var (name, items) in Grouped(draft.Clothing, draft.Weapons, x => x))
         {
-            Line(items.Count > 1 ? $"{name}  (1 of {items.Count}, at random)" : name);
+            Line(items.Count > 1 ? $"{name}  (1 of {items.Count}, by weight)" : name);
             foreach (var item in items)
             {
-                bool worn = (Trying is null || GroupOf(Trying) != GroupOf(item)) && Worn(selected.StringId, GroupOf(item), items.Where(x => GroupOf(x) == GroupOf(item))) == item;
-                list.Children.Add(Button("nw.wear." + n, Fit((worn ? "> " : "   ") + ItemName(item), width - 32), wear,
-                    0, y, width - 32, item, worn ? buttonStyle : rowStyle));
+                bool worn = Roll != 0 ? rolled?.Contains(item) == true
+                    : (Trying is null || GroupOf(Trying) != GroupOf(item))
+                        && Worn(selected.StringId, GroupOf(item), items.Where(x => GroupOf(x) == GroupOf(item))) == item;
+                // The weight only matters when there is something else to pick.
+                int weight = draft.Weight(item), nameWidth = width - 32;
+                if (items.Count > 1 || draft.Mode == "add" || weight != Assignment.DefaultWeight)
+                {
+                    nameWidth -= 84;
+                    list.Children.Add(TextBox("nw.weight." + n, weight == 0 ? "" : weight.ToString(), setWeight, nameWidth + 4, y, 38, 3, item));
+                    var chance = chances.GetValueOrDefault(item);
+                    list.Children.Add(Label("nw.chance." + n, chance is > 0 and < 1 ? "<1%" : $"{chance:0}%", nameWidth + 46, y, 38));
+                }
+                list.Children.Add(Button("nw.wear." + n, Fit((worn ? "> " : "   ") + ItemName(item), nameWidth), wear,
+                    0, y, nameWidth, item, worn ? buttonStyle : rowStyle));
                 list.Children.Add(Button("nw.x." + n++, "X", remove, width - 28, y, 28, item, centeredStyle));
                 y += Row;
             }
@@ -387,8 +401,14 @@ sealed partial class WardrobeWindow
     // The NPC wearing the assignment as it is now, saved or not: full body above, close-up below.
     void BuildPreview(IList<UiNode> w, Assignment draft)
     {
-        var title = Trying is { } item ? "TRYING: " + ItemName(item) : preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW";
-        w.Add(Label("nw.previewTitle", Fit(title, right.Width), right.X, TitleY, right.Width));
+        // Only useful if some piece is neither sure nor impossible.
+        bool varies = preview.Available
+            && Gear.Chances(data, OriginalGear(), draft.Enabled ? draft : new()).Values.Any(c => c is > 0 and < 100);
+        var title = Trying is { } item ? "TRYING: " + ItemName(item) : Roll != 0 ? "RANDOM PICK " + rolls
+            : preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW";
+        int titleWidth = varies ? right.Width - 104 : right.Width;
+        w.Add(Label("nw.previewTitle", Fit(title, titleWidth), right.X, TitleY, titleWidth));
+        if (varies) w.Add(Button("nw.randomize", "Randomize", randomize, right.X + right.Width - 100, TitleY - 2, 100, "", centeredStyle));
         if (!preview.Available)
         {
             w.Add(Label("nw.previewOff", "Not available in this Meitou version", right.X, ListY, right.Width));
@@ -423,7 +443,8 @@ sealed partial class WardrobeWindow
 
     void Portrait(IList<UiNode> w, string id, Assignment draft, List<string> shown, PreviewView view, int x, int y, int size)
     {
-        var portrait = preview.Portrait(selected!, draft, shown, view, out var state);
+        var portrait = preview.Portrait(selected!, draft, shown, view, out var state, Roll);
+        rolled = Roll == 0 ? null : preview.GearIn(portrait);
         var frame = new UiNode(id + ".frame", UiNodeKind.Panel)
         {
             Style = pictureStyle, Placement = At(x, y, size, size),
@@ -517,7 +538,8 @@ sealed partial class WardrobeWindow
             foreach (var (name, items) in Grouped(outfit.Clothing, outfit.Weapons, x => x))
             {
                 Line(name);
-                foreach (var item in items) Line("  " + ItemName(item));
+                foreach (var item in items) Line("  " + ItemName(item)
+                    + (outfit.Weights.TryGetValue(item, out var weight) ? $"  (weight {weight})" : ""));
             }
             foreach (var line in QualityLines(gear)) Line(line);
         }

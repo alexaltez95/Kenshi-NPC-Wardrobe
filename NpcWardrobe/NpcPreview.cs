@@ -143,19 +143,25 @@ sealed class NpcPreview
     }
 
     // The portrait ID of the NPC wearing the assignment, for UiNode.Portrait. Cheap when nothing changed, so it can be asked every frame.
-    // "shown" are the IDs of the assigned pieces to put on.
+    // "shown" are the IDs of the assigned pieces to put on. With a roll other than 0 they are not used: the game picks the gear
+    // among everything the NPC can get, as when it spawns.
     public string Portrait(GameRecord npc, Assignment assignment, IReadOnlyCollection<string> shown, PreviewView view,
-        out PreviewState state)
+        out PreviewState state, int roll = 0)
     {
+        if (roll == 0 && assignment.Weights.Count > 0)
+        {
+            assignment = assignment.Copy(); // the pieces to show are known, whatever their weight
+            assignment.Weights.Clear();
+        }
         var worn = assignment.Enabled
             ? string.Join('\n', assignment.Clothing.Prepend(assignment.Mode).Append("|").Concat(assignment.Weapons)
-                .Append("|").Concat(shown))
+                .Append("|").Concat(roll == 0 ? shown : assignment.Weights.Select(w => w.Key + "=" + w.Value)))
             : "";
-        var key = npc.StringId + "\n" + worn;
+        var key = npc.StringId + "\n" + roll + "\n" + worn;
         if (!numbers.TryGetValue(key, out int number))
         {
             numbers[key] = number = looks.Count;
-            looks.Add(StartLook(npc, assignment, shown));
+            looks.Add(StartLook(npc, assignment, shown, roll));
         }
 
         var look = looks[number];
@@ -164,8 +170,14 @@ sealed class NpcPreview
         return $"{Prefix}{number}:{(int)view}";
     }
 
+    // The clothing and weapons in a portrait, by ID; null while it is not ready.
+    public HashSet<string>? GearIn(string portrait) =>
+        TryParse(portrait, out int number, out _) && looks[number] is { IsCompletedSuccessfully: true, Result.Loadout: { } gear }
+            ? gear.Clothing.Select(c => c.Record.StringId).Concat(gear.Weapons.Select(w => w.Weapon.StringId)).ToHashSet()
+            : null;
+
     // Reads the game's records here, on the interface's thread; only the slow part runs on a worker.
-    Task<CharacterAppearance?> StartLook(GameRecord npc, Assignment assignment, IReadOnlyCollection<string> shown)
+    Task<CharacterAppearance?> StartLook(GameRecord npc, Assignment assignment, IReadOnlyCollection<string> shown, int roll)
     {
         try
         {
@@ -176,10 +188,10 @@ sealed class NpcPreview
             {
                 foreach (var (list, change) in Gear.Changes(data, dressed, assignment))
                     Gear.Set(dressed, list, change);
-                Gear.KeepOnly(data, dressed, assignment, shown);
+                if (roll == 0) Gear.KeepOnly(data, dressed, assignment, shown);
             }
             var record = GameRecord.Local(dressed, "NpcWardrobe");
-            return Task.Run(() => BuildLook(record));
+            return Task.Run(() => BuildLook(record, roll));
         }
         catch (Exception e)
         {
@@ -188,14 +200,14 @@ sealed class NpcPreview
         }
     }
 
-    CharacterAppearance? BuildLook(GameRecord record)
+    CharacterAppearance? BuildLook(GameRecord record, int roll)
     {
         try
         {
             // The seed depends only on the NPC, so its race, face and body stay the same while the gear changes.
             int seed = unchecked((int)Rng.StableHash(record.StringId));
             if (appearances!.Create(record.StringId, null, seed) is not { Loadout: { } body }) return null;
-            var gear = CharacterGenerator.RollGear(data, record, body, body.Faction, seed, SquadTemplate.CrossbowLevelsOf(null));
+            var gear = CharacterGenerator.RollGear(data, record, body, body.Faction, roll == 0 ? seed : roll, SquadTemplate.CrossbowLevelsOf(null));
             return appearances.Create(record.StringId, gear);
         }
         catch (Exception e)

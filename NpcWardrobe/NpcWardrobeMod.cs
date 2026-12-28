@@ -100,7 +100,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
             text.AppendLine($"# {npc.Name} [{id}]");
             foreach (var list in new[] { "clothing", "weapons" })
                 foreach (var r in npc.GetReferences(list))
-                    text.AppendLine($"  {list}: {db.Find(r.TargetStringId)?.Name ?? r.TargetStringId} (chance {r.Values.Value1})");
+                    text.AppendLine($"  {list}: {db.Find(r.TargetStringId)?.Name ?? r.TargetStringId} (chance {(list == "clothing" ? r.Values.Value1 : r.Values.Value2 == 0 ? 100 : r.Values.Value2)})");
         }
         Store.Write("verification.txt", text.ToString());
     }

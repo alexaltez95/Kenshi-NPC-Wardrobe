@@ -21,6 +21,11 @@ public sealed class Assignment
     public Dictionary<string, int> ClothingQuality { get; set; } = new();
     public Dictionary<string, int> WeaponQuality { get; set; } = new();
 
+    // How often each piece is picked among those of its slot, by item; missing = DefaultWeight, 0 = never.
+    public Dictionary<string, int> Weights { get; set; } = new();
+    public const int DefaultWeight = 100;
+    public int Weight(string item) => Math.Clamp(Weights.GetValueOrDefault(item, DefaultWeight), 0, 1000);
+
     public bool HasQuality() => ClothingQuality.Values.Any(v => v > 0) || WeaponQuality.Values.Any(v => v > 0);
     public bool IsEmpty() => Clothing.Count == 0 && Weapons.Count == 0 && !HasQuality();
 
@@ -28,7 +33,7 @@ public sealed class Assignment
     {
         Npc = Npc, Mode = Mode, Enabled = Enabled, Outfit = Outfit,
         Clothing = new(Clothing), Weapons = new(Weapons),
-        ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality)
+        ClothingQuality = new(ClothingQuality), WeaponQuality = new(WeaponQuality), Weights = new(Weights)
     };
 }
 
@@ -46,11 +51,12 @@ public sealed class Outfit
     public List<string> Weapons { get; set; } = new();
     public Dictionary<string, int> ClothingQuality { get; set; } = new();
     public Dictionary<string, int> WeaponQuality { get; set; } = new();
+    public Dictionary<string, int> Weights { get; set; } = new();
 
     public static Outfit From(string name, Assignment a) => new()
     {
         Name = name, Mode = a.Mode, Clothing = new(a.Clothing), Weapons = new(a.Weapons),
-        ClothingQuality = new(a.ClothingQuality), WeaponQuality = new(a.WeaponQuality)
+        ClothingQuality = new(a.ClothingQuality), WeaponQuality = new(a.WeaponQuality), Weights = new(a.Weights)
     };
 
     public bool IsNamed(string name) => string.Equals(Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -65,6 +71,7 @@ public sealed class Outfit
         a.Weapons = new(Weapons);
         a.ClothingQuality = new(ClothingQuality);
         a.WeaponQuality = new(WeaponQuality);
+        a.Weights = new(Weights);
     }
 
     // Brings assignments that follow an outfit up to date.
@@ -108,8 +115,9 @@ static class Gear
     // The references to set on the NPC, given its original record. Items that cannot be resolved are left out.
     public static List<(string List, FcsReference Change)> Changes(GameDatabase data, FcsRecord npc, Assignment a)
     {
-        List<GameRecord> Resolve(List<string> items, FcsRecordType type) => items
-            .Select(x => Records.Find(data, x, type)).Where(f => f.Count == 1).Select(f => f[0]).ToList();
+        List<(GameRecord Item, int Weight)> Resolve(List<string> items, FcsRecordType type) => items
+            .Select(x => (Found: Records.Find(data, x, type), Weight: a.Weight(x)))
+            .Where(f => f.Found.Count == 1).Select(f => (f.Found[0], f.Weight)).ToList();
 
         var changes = new List<(string, FcsReference)>();
         var clothing = Resolve(a.Clothing, FcsRecordType.Armour);
@@ -119,7 +127,7 @@ static class Gear
 
         if (clothing.Count > 0)
         {
-            var slots = clothing.Select(Slot).ToHashSet();
+            var slots = clothing.Select(c => Slot(c.Item)).ToHashSet();
             var chance = 100;
             foreach (var r in References(npc, "clothing"))
             {
@@ -130,40 +138,71 @@ static class Gear
                 else if (mode == "add" && sameSlot)
                     chance = Math.Max(chance, r.Value1);
             }
-            foreach (var item in clothing)
-                changes.Add(("clothing", new(item.StringId, 1, chance, 0)));
+            // Clothing is picked by relative chance, so the weights can be used as they are.
+            foreach (var (item, weight) in clothing.Where(c => c.Weight > 0))
+                changes.Add(("clothing", new(item.StringId, 1, Math.Max(1, chance * weight / 100), 0)));
         }
 
         if (weapons.Count > 0)
         {
             // Weapons are picked by absolute chance, in order, so the chances have to share 100: with 100 each,
-            // the first one would always win. Value 1 puts them with the weapons carried on the back.
-            int left = 100;
+            // the first one would always win. They are whole numbers, so 1% is the least. Value 1 puts them with the weapons carried on the back.
+            int left = 100, total = weapons.Sum(w => w.Weight), count = weapons.Count(w => w.Weight > 0);
             if (mode == "add")
             {
                 var rivals = References(npc, "weapons").Where(r => r.Value0 > 0 && r.Value1 != 0
-                    && weapons.All(w => w.StringId != r.TargetStringId)).ToList();
-                int sum = Math.Max(100, rivals.Sum(WeaponChance)), count = rivals.Count + weapons.Count;
+                    && weapons.All(w => w.Item.StringId != r.TargetStringId)).ToList();
+                int sum = Math.Max(100, rivals.Sum(WeaponChance)), own = rivals.Count * Assignment.DefaultWeight;
                 foreach (var r in rivals)
                 {
-                    int chance = Math.Max(1, WeaponChance(r) * 100 * rivals.Count / (sum * count));
+                    int chance = Math.Max(1, (int)(WeaponChance(r) * 100L * own / ((long)sum * Math.Max(1, own + total))));
                     changes.Add(("weapons", new(r.TargetStringId, r.Value0, r.Value1, chance)));
                 }
-                left = Math.Max(weapons.Count, 100 * weapons.Count / count);
+                left = Math.Max(count, 100 * total / Math.Max(1, own + total));
             }
             else
             {
                 foreach (var r in References(npc, "weapons"))
                     changes.Add(("weapons", new(r.TargetStringId, Removed, Removed, Removed)));
             }
-            for (int i = 0; i < weapons.Count; i++)
+            foreach (var (item, weight) in weapons.Where(w => w.Weight > 0))
             {
-                int chance = Math.Max(1, left / (weapons.Count - i));
-                changes.Add(("weapons", new(weapons[i].StringId, 1, 1, chance)));
+                count--; // each of the rest needs at least 1
+                int chance = Math.Max(1, Math.Min(left * weight / total, left - count));
+                changes.Add(("weapons", new(item.StringId, 1, 1, chance)));
                 left -= chance;
+                total -= weight;
             }
         }
         return changes;
+    }
+
+    // How likely the NPC is to get each piece with the assignment, in %. Its own remaining pieces are included.
+    public static Dictionary<string, float> Chances(GameDatabase data, FcsRecord npc, Assignment a)
+    {
+        var record = new FcsRecord();
+        foreach (var list in new[] { "clothing", "weapons" })
+            foreach (var r in References(npc, list)) Set(record, list, r);
+        foreach (var (list, c) in Changes(data, npc, a)) Set(record, list, c);
+
+        var chances = new Dictionary<string, float>();
+        var clothing = References(record, "clothing").Where(r => r.Value0 != Removed && r.Value0 != 0 && r.Value1 > 0)
+            .Select(r => (Ref: r, Item: data.Find(r.TargetStringId))).Where(c => c.Item is { Type: FcsRecordType.Armour });
+        foreach (var slot in clothing.GroupBy(c => Slot(c.Item!)))
+            foreach (var (r, _) in slot)
+                chances[r.TargetStringId] = r.Value1 * 100f / slot.Sum(c => c.Ref.Value1);
+
+        // One roll out of 100 for the weapon on the hip and another for the one on the back.
+        foreach (var place in References(record, "weapons").Where(r => r.Value0 != Removed && r.Value0 > 0).GroupBy(r => r.Value1 != 0))
+        {
+            float left = 100;
+            foreach (var r in place)
+            {
+                chances[r.TargetStringId] = Math.Min(left, WeaponChance(r));
+                left -= chances[r.TargetStringId];
+            }
+        }
+        return chances;
     }
 
     // Changes a loaded NPC to its original gear plus the assignments. False when it already has that.
