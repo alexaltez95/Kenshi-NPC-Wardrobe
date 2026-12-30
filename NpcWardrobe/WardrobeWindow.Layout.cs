@@ -15,6 +15,7 @@ sealed partial class WardrobeWindow
     readonly record struct Column(int X, int Width);
     Column left, original, mine, right;
     int bottom;
+    Dictionary<string, float> chances = new(); // of each piece, with the assignment shown
 
     // Fits the window to the screen and shares its width among the four columns.
     (int Width, int Height) Measure(float screenWidth, float screenHeight)
@@ -161,7 +162,7 @@ sealed partial class WardrobeWindow
 
         var draft = Shown;
         int span = width - Margin - original.X;
-        w.Add(Label("nw.name", Fit((sketch is null ? "" : "Outfit shown on: ") + $"{selected.Name}   [{selected.StringId}]", span - 90), original.X, 8, span - 90));
+        w.Add(Label("nw.name", Fit((sketch is null ? "" : "Outfit shown on: ") + $"{selected.Name}   [{selected.StringId}]   {FactionsOf(selected)}", span - 90), original.X, 8, span - 90));
 
         // The toolbar shares the width of the last three columns.
         var tools = new (string Id, string Text, string Action)[]
@@ -183,9 +184,31 @@ sealed partial class WardrobeWindow
             w.Add(Button("nw.saveAll", $"Save all ({drafts.Count})", saveAll, original.X + span - 140, 70, 140, "", centeredStyle));
 
         BuildOriginal(w);
+        chances = Gear.Chances(data, OriginalGear(), draft);
         BuildPreview(w, draft);
         BuildAssignment(w, draft);
         return window;
+    }
+
+    string FactionsOf(GameRecord npc) => string.Join(", ", factions.Of(npc).Select(f => factions.Names[f]));
+
+    static int KindOf(GameRecord npc) => npc.GetBool("unique", false) ? 0 : 1;
+
+    // Factions with NPCs to show. An NPC of several factions counts in each of them.
+    void BuildFactionList(IList<UiNode> w, IEnumerable<GameRecord> source, int y)
+    {
+        var npcs = source.ToList();
+        var counts = npcs.SelectMany(factions.Of).CountBy(f => f).OrderBy(c => c.Key);
+        var list = Scroll("nw.factionList", left.X, y, left.Width, bottom);
+        int width = left.Width - 18, row = 1;
+        list.Children.Add(Button("nw.faction.all", $"All  ({npcs.Count})", setFaction, 0, 0, width, "", rowStyle));
+        foreach (var (faction, count) in counts)
+        {
+            var note = $"  ({count})";
+            list.Children.Add(Button("nw.faction." + faction, Fit(factions.Names[faction], width - note.Length * 8) + note, setFaction,
+                0, row++ * Row, width, faction.ToString(), rowStyle));
+        }
+        w.Add(list);
     }
 
     void BuildNpcs(IList<UiNode> w)
@@ -198,27 +221,55 @@ sealed partial class WardrobeWindow
             onlyModified ? buttonStyle : rowStyle));
         w.Add(Label("nw.searchLabel", "Search:", left.X, 70, 60));
         SearchBox(w, "nw.npcSearch", npcFilter, filterNpcs, "npc");
-        w.Add(Button("nw.npcMod", Fit("Mod: " + (npcMod ?? "All"), left.Width), npcMods, left.X, 100, left.Width));
 
-        const int top = 132;
-        var source = onlyModified ? npcs.Where(r => IsModified(r.StringId)) : npcs;
-        if (choosingNpcMod)
+        // Each list counts what the other filters leave, so its numbers match the result of picking it.
+        IEnumerable<GameRecord> Filtered(NpcList except) => (onlyModified ? npcs.Where(r => IsModified(r.StringId)) : npcs).Where(r =>
+            Matches(r, npcFilter, except == NpcList.Mod ? null : npcMod)
+            && (onlyModified || except == NpcList.Faction || factionFilter is not { } f || factions.Of(r).Contains(f))
+            && (onlyModified || except == NpcList.Kind || kindFilter is null || KindOf(r) == kindFilter));
+
+        var rows = Sectioned(Filtered(NpcList.None).ToList(), onlyModified, ref npcPage, out bool canFold);
+        int modWidth = canFold ? left.Width - 116 : left.Width, top = 132;
+        w.Add(Button("nw.npcMod", Fit("Mod: " + (npcMod ?? "All"), modWidth), npcMods, left.X, 100, modWidth));
+        if (canFold) FoldAllButton(w, rows, left.X + left.Width - 108, 100);
+        if (!onlyModified)
         {
-            BuildModList(w, "nw.npcModList", source, setNpcMod, top);
-            return;
+            int kindWidth = left.Width * 38 / 100, factionWidth = left.Width - kindWidth - 8;
+            w.Add(Button("nw.npcFaction", Fit("Faction: " + (factionFilter is { } f ? factions.Names[f] : "All"), factionWidth),
+                npcFactions, left.X, 130, factionWidth));
+            w.Add(Button("nw.npcKind", "Type: " + (kindFilter is { } k ? KindNames[k] : "All"),
+                npcKinds, left.X + factionWidth + 8, 130, kindWidth));
+            top = 162;
         }
 
-        var matches = source.Where(r => Matches(r, npcFilter, npcMod)).ToList();
-        var page = Page(w, "nw.npcPage", matches, ref npcPage, npcPaging);
-        var list = Scroll($"nw.npcs.{onlyModified}.{npcPage}", left.X, top, left.Width, bottom - 30);
-        int width = left.Width - 18, row = 0;
-        foreach (var npc in page)
+        switch (choosingNpc)
         {
+            case NpcList.Mod:
+                BuildModList(w, "nw.npcModList", Filtered(NpcList.Mod), setNpcMod, top);
+                return;
+            case NpcList.Faction:
+                BuildFactionList(w, Filtered(NpcList.Faction), top);
+                return;
+            case NpcList.Kind:
+                BuildValueList(w, "nw.kindList", Filtered(NpcList.Kind), KindOf, KindNames, setKind, top);
+                return;
+        }
+
+        var page = SectionPage(w, "nw.npcPage", rows, ref npcPage, npcPaging);
+        var list = Scroll($"nw.npcs.{onlyModified}.{npcPage}", left.X, top, left.Width, bottom - 30);
+        int width = left.Width - 18, indent = onlyModified ? 12 : 0, row = 0;
+        foreach (var (section, npc, count) in page)
+        {
+            if (npc is null)
+            {
+                list.Children.Add(Heading(section, count, canFold, row++, width));
+                continue;
+            }
             var mark = drafts.ContainsKey(npc.StringId) ? "+ " : saved.ContainsKey(npc.StringId) ? "* " : "";
-            var note = onlyModified ? "  " + Summary(Current(npc.StringId)) : npc.GetBool("unique", false) ? "  (unique)" : "";
-            var name = Fit(mark + npc.Name, width - note.Length * 8);
+            var note = onlyModified ? "  " + Summary(Current(npc.StringId)) : KindOf(npc) == 0 ? "  (unique)" : "";
+            var name = Fit(mark + npc.Name, width - indent - note.Length * 8);
             list.Children.Add(Button("nw.npc." + row, name + note, selectNpc,
-                0, row * Row, width, npc.StringId, npc == selected ? buttonStyle : rowStyle));
+                indent, row * Row, width - indent, npc.StringId, npc == selected ? buttonStyle : rowStyle));
             row++;
         }
         if (row == 0)
@@ -251,7 +302,13 @@ sealed partial class WardrobeWindow
     }
 
     // What the NPC had before this mod changed it.
-    FcsRecord OriginalGear() => originals.TryGetValue(selected!.StringId, out var o) ? o : selected.ToFcsRecord();
+    FcsRecord OriginalGear()
+    {
+        if (originals.TryGetValue(selected!.StringId, out var o)) return o;
+        if (unchanged?.StringId != selected.StringId) unchanged = selected.ToFcsRecord(); // a copy, too slow for every frame
+        return unchanged;
+    }
+    FcsRecord? unchanged;
 
     void BuildOriginal(IList<UiNode> w)
     {
@@ -307,7 +364,6 @@ sealed partial class WardrobeWindow
             y += Row;
         }
 
-        var chances = Gear.Chances(data, OriginalGear(), draft);
         if (draft.IsEmpty()) Line("Nothing yet.");
         else if (preview.Available && draft.Clothing.Count + draft.Weapons.Count > 0) Line("Click a piece to preview it:");
         foreach (var (name, items) in Grouped(draft.Clothing, draft.Weapons, x => x))
@@ -403,7 +459,7 @@ sealed partial class WardrobeWindow
     {
         // Only useful if some piece is neither sure nor impossible.
         bool varies = preview.Available
-            && Gear.Chances(data, OriginalGear(), draft.Enabled ? draft : new()).Values.Any(c => c is > 0 and < 100);
+            && (draft.Enabled ? chances : Gear.Chances(data, OriginalGear(), new())).Values.Any(c => c is > 0 and < 100);
         var title = Trying is { } item ? "TRYING: " + ItemName(item) : Roll != 0 ? "RANDOM PICK " + rolls
             : preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW";
         int titleWidth = varies ? right.Width - 104 : right.Width;
@@ -588,42 +644,18 @@ sealed partial class WardrobeWindow
                 return;
         }
 
-        // Every section is a heading and, unless it is folded, its items by name. A lone section has nothing to fold.
-        var sections = matches.GroupBy(r => SectionOf(panel, r)).OrderBy(g => g.Key).ToList();
-        var names = SectionNames(panel);
-        bool canFold = sections.Count > 1;
-        var rows = new List<(int Section, GameRecord? Item)>();
-        foreach (var section in sections)
-        {
-            if (section.Key == jumpTo) itemPage = rows.Count / PageSize;
-            rows.Add((section.Key, null));
-            if (!canFold || !folded.Contains((panel, section.Key)))
-                rows.AddRange(section.Select(r => (section.Key, (GameRecord?)r)));
-        }
-        jumpTo = null;
-        if (canFold)
-        {
-            bool anyOpen = sections.Any(g => !folded.Contains((panel, g.Key)));
-            w.Add(Button("nw.foldAll", anyOpen ? "Collapse all" : "Expand all", foldAll,
-                left.X + left.Width - 196, ToolbarY, 108, anyOpen ? "fold" : "unfold", centeredStyle));
-        }
+        var rows = Sectioned(matches, true, ref itemPage, out bool canFold);
+        if (canFold) FoldAllButton(w, rows, left.X + left.Width - 196, ToolbarY);
 
         var draft = Shown;
-        var page = Page(w, "nw.itemPage", rows, ref itemPage, itemPaging);
-        if (page.Count > 0 && page[0].Item is not null) page.Insert(0, (page[0].Section, null)); // section continues here
+        var page = SectionPage(w, "nw.itemPage", rows, ref itemPage, itemPaging);
         var repeated = page.Select(r => r.Item?.Name).OfType<string>().GroupBy(n => n)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         var list = Scroll($"nw.items.{panel}.{itemPage}", left.X, top, left.Width, bottom - 30);
         int width = left.Width - 18, row = 0;
-        foreach (var (section, item) in page)
+        foreach (var (section, item, count) in page)
         {
-            if (item is null)
-            {
-                var sign = !canFold ? "" : folded.Contains((panel, section)) ? "+ " : "- ";
-                int count = sections.First(g => g.Key == section).Count();
-                list.Children.Add(Button("nw.section." + section, $"{sign}{names[section]}  ({count})", foldSection,
-                    0, row * Row, width, canFold ? section.ToString() : "", sectionStyle));
-            }
+            if (item is null) list.Children.Add(Heading(section, count, canFold, row, width));
             else
             {
                 // The source mod is only shown to tell apart items that share a name.
@@ -644,12 +676,62 @@ sealed partial class WardrobeWindow
     // Sections of the item picker, in the order they are listed.
     static readonly string[] SlotNames = Gear.Slots.Select(s => s.Name).Append("Other").ToArray();
 
-    static string[] SectionNames(LeftPanel panel) => panel == LeftPanel.Weapons ? WeaponTypeNames : SlotNames;
-
-    static int SectionOf(LeftPanel panel, GameRecord item)
+    string[] SectionNames(LeftPanel panel) => panel switch
     {
+        LeftPanel.Npcs => factions.Names,
+        LeftPanel.Weapons => WeaponTypeNames,
+        _ => SlotNames
+    };
+
+    int SectionOf(LeftPanel panel, GameRecord item)
+    {
+        if (panel == LeftPanel.Npcs) return factions.Of(item)[0];
         if (panel == LeftPanel.Weapons) return WeaponType(item);
         int index = Array.FindIndex(Gear.Slots, s => s.Slot == Gear.Slot(item));
         return index >= 0 ? index : SlotNames.Length - 1;
+    }
+
+    // Every section is a heading (no item) and, unless it is folded, its items by name. A lone section has nothing to fold.
+    // Count is the size of the section. Without sections, only the items.
+    List<(int Section, GameRecord? Item, int Count)> Sectioned(List<GameRecord> matches, bool inSections, ref int page, out bool canFold)
+    {
+        canFold = false;
+        if (!inSections) return matches.Select(r => (0, (GameRecord?)r, 0)).ToList();
+
+        var sections = matches.GroupBy(r => SectionOf(panel, r)).OrderBy(g => g.Key).ToList();
+        canFold = sections.Count > 1;
+        var rows = new List<(int Section, GameRecord? Item, int Count)>();
+        foreach (var section in sections)
+        {
+            int count = section.Count();
+            if (section.Key == jumpTo) page = rows.Count / PageSize;
+            rows.Add((section.Key, null, count));
+            if (!canFold || !folded.Contains((panel, section.Key))) rows.AddRange(section.Select(r => (section.Key, (GameRecord?)r, count)));
+        }
+        jumpTo = null;
+        return rows;
+    }
+
+    // One page of rows. If it starts inside a section, its heading is repeated.
+    List<(int Section, GameRecord? Item, int Count)> SectionPage(IList<UiNode> w, string id,
+        List<(int Section, GameRecord? Item, int Count)> rows, ref int page, string action)
+    {
+        var shown = Page(w, id, rows, ref page, action);
+        if (shown.Count > 0 && shown[0] is { Item: not null, Count: > 0 } first) shown.Insert(0, (first.Section, null, first.Count));
+        return shown;
+    }
+
+    UiNode Heading(int section, int count, bool canFold, int row, int width)
+    {
+        var sign = !canFold ? "" : folded.Contains((panel, section)) ? "+ " : "- ";
+        var note = $"  ({count})";
+        return Button("nw.section." + section, Fit(sign + SectionNames(panel)[section], width - note.Length * 8) + note, foldSection,
+            0, row * Row, width, canFold ? section.ToString() : "", sectionStyle);
+    }
+
+    void FoldAllButton(IList<UiNode> w, List<(int Section, GameRecord? Item, int Count)> rows, int x, int y)
+    {
+        bool anyOpen = rows.Any(r => r.Item is not null);
+        w.Add(Button("nw.foldAll", anyOpen ? "Collapse all" : "Expand all", foldAll, x, y, 108, anyOpen ? "fold" : "unfold", centeredStyle));
     }
 }

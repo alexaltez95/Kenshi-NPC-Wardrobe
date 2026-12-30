@@ -9,11 +9,12 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
   - **slot** replaces only the body parts you assign.
   - **replace** replaces all clothing if you assign clothing, and all weapons if you assign weapons.
   - **add** keeps the original gear as alternatives.
-- Search, and filter by mod, type and material.
+- Search items, and filter them by mod, type and material.
+- Search NPCs, and filter them by mod, faction and type (unique or generic).
 - Set a chance for each quality grade, for clothing and for weapons.
 - Give each piece a weight, so that some are picked more often than others, and preview random combinations.
 - Preview the NPC, turn it around, and try items on before adding them.
-- See a list of the NPCs you have modified.
+- See a list of the NPCs you have modified, grouped by faction.
 - Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
 
 ## Requirements
@@ -44,6 +45,12 @@ An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NP
 4. Import your save. No restart is needed, and loading is not enough.
 
 If an import does not show a change, restart the game and import again.
+
+### Finding NPCs
+
+**All NPCs** can be filtered by mod, by faction and by type (unique or generic). **Modified** lists only the NPCs you have changed, grouped by faction; click a faction to collapse it, or use **Collapse all**.
+
+An NPC's faction is that of the squads it spawns in, so a generic NPC can have several. It shows up in the filter of each one, and in **Modified** under the main one.
 
 ### Weights and random combinations
 

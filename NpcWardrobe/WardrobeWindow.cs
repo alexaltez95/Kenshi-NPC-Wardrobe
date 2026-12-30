@@ -28,6 +28,7 @@ sealed partial class WardrobeWindow : IUiExtension
     const float DegreesPerPixel = 0.6f;
     float dragged; // part of a degree left over from the last drag
     readonly List<GameRecord> npcs, armour, weapons;
+    readonly Factions factions;
 
     // Unsaved edits, kept per NPC while the game is open.
     readonly Dictionary<string, Assignment> drafts = new();
@@ -64,13 +65,16 @@ sealed partial class WardrobeWindow : IUiExtension
     int? typeFilter, materialFilter; // null = all
     enum ItemList { None, Mod, Type, Material }
     ItemList choosing; // which item filter list is open
-    bool choosingNpcMod;
+    enum NpcList { None, Mod, Faction, Kind }
+    NpcList choosingNpc; // which NPC filter list is open
+    int? factionFilter, kindFilter; // null = all; only for All NPCs
+    static readonly string[] KindNames = { "Unique", "Generic" };
 
-    // Folded sections of the item picker: body parts for clothing, types for weapons.
+    // Folded sections: body parts for clothing, types for weapons, factions for modified NPCs.
     readonly HashSet<(LeftPanel Panel, int Section)> folded = new();
     int? jumpTo; // section whose page to show, after folding or unfolding it
     int npcPage, itemPage;
-    string centeredStyle = "", npcMods = "", itemMods = "", setNpcMod = "", setItemMod = "",
+    string centeredStyle = "", npcMods = "", npcFactions = "", npcKinds = "", setFaction = "", setKind = "", itemMods = "", setNpcMod = "", setItemMod = "",
         npcPaging = "", itemPaging = "", itemTypes = "", armourMaterials = "", setType = "", setMaterial = "";
 
     string panelStyle = "", sectionStyle = "", foldSection = "", foldAll = "",
@@ -96,6 +100,7 @@ sealed partial class WardrobeWindow : IUiExtension
         npcs = Sorted(FcsRecordType.Character);
         armour = Sorted(FcsRecordType.Armour);
         weapons = Sorted(FcsRecordType.Weapon);
+        factions = new Factions(data);
         Reload();
         ChangeOutfits(list => false);
     }
@@ -425,14 +430,28 @@ sealed partial class WardrobeWindow : IUiExtension
             else if (c.Argument == "outfit") outfitFilter = "";
             else { itemFilter = ""; itemPage = 0; }
         });
-        npcMods = ui.RegisterAction("npcMods", c => choosingNpcMod = !choosingNpcMod);
+        npcMods = ui.RegisterAction("npcMods", c => Toggle(NpcList.Mod));
+        npcFactions = ui.RegisterAction("npcFactions", c => Toggle(NpcList.Faction));
+        npcKinds = ui.RegisterAction("npcKinds", c => Toggle(NpcList.Kind));
+        setFaction = ui.RegisterAction("setFaction", c =>
+        {
+            factionFilter = int.TryParse(c.Argument, out var i) ? i : null;
+            choosingNpc = NpcList.None;
+            npcPage = 0;
+        });
+        setKind = ui.RegisterAction("setKind", c =>
+        {
+            kindFilter = int.TryParse(c.Argument, out var i) ? i : null;
+            choosingNpc = NpcList.None;
+            npcPage = 0;
+        });
         itemMods = ui.RegisterAction("itemMods", c => Toggle(ItemList.Mod));
         itemTypes = ui.RegisterAction("itemTypes", c => Toggle(ItemList.Type));
         armourMaterials = ui.RegisterAction("armourMaterials", c => Toggle(ItemList.Material));
         setNpcMod = ui.RegisterAction("setNpcMod", c =>
         {
             npcMod = c.Argument == "" ? null : c.Argument;
-            choosingNpcMod = false;
+            choosingNpc = NpcList.None;
             npcPage = 0;
         });
         setItemMod = ui.RegisterAction("setItemMod", c =>
@@ -466,7 +485,8 @@ sealed partial class WardrobeWindow : IUiExtension
             folded.RemoveWhere(f => f.Panel == panel);
             if (c.Argument == "fold")
                 for (int i = 0; i < SectionNames(panel).Length; i++) folded.Add((panel, i));
-            itemPage = 0;
+            if (panel == LeftPanel.Npcs) npcPage = 0;
+            else itemPage = 0;
         });
         selectNpc = ui.RegisterAction("selectNpc", c =>
         {
@@ -492,7 +512,12 @@ sealed partial class WardrobeWindow : IUiExtension
             preview.Turn(degrees);
         });
         turn = ui.RegisterAction("turn", c => preview.Turn(c.Argument == "right" ? 45 : -45));
-        showModified = ui.RegisterAction("showModified", c => { onlyModified = c.Argument == "yes"; npcPage = 0; });
+        showModified = ui.RegisterAction("showModified", c =>
+        {
+            onlyModified = c.Argument == "yes";
+            choosingNpc = NpcList.None;
+            npcPage = 0;
+        });
         editQuality = ui.RegisterAction("editQuality", c => panel = LeftPanel.Quality);
         setQuality = ui.RegisterAction("setQuality", c =>
         {
@@ -630,6 +655,7 @@ sealed partial class WardrobeWindow : IUiExtension
         itemPage = 0;
     }
 
+    void Toggle(NpcList list) => choosingNpc = choosingNpc == list ? NpcList.None : list;
     void Toggle(ItemList list) => choosing = choosing == list ? ItemList.None : list;
 
     void Change(Action<Assignment> change, bool isGear = true)

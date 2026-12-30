@@ -146,9 +146,10 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
 
     static void Export(GameDatabase data)
     {
-        var npcs = new StringBuilder("name,unique,id,source_mod\n");
+        var npcs = new StringBuilder("name,unique,id,source_mod,factions\n");
+        var factions = new Factions(data);
         foreach (var r in data.OfType(FcsRecordType.Character).OrderBy(r => r.Name))
-            npcs.AppendLine($"{Csv(r.Name)},{(r.GetBool("unique", false) ? "yes" : "no")},{Csv(r.StringId)},{Csv(r.DefinedBy)}");
+            npcs.AppendLine($"{Csv(r.Name)},{(r.GetBool("unique", false) ? "yes" : "no")},{Csv(r.StringId)},{Csv(r.DefinedBy)},{Csv(string.Join("; ", factions.Of(r).Select(f => factions.Names[f])))}");
 
         var gear = new StringBuilder("name,type,slot,id,source_mod\n");
         var types = new[] { FcsRecordType.Armour, FcsRecordType.Weapon, FcsRecordType.Crossbow, FcsRecordType.Container };
