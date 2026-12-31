@@ -362,9 +362,11 @@ sealed partial class WardrobeWindow
         var patch = sketch is null ? PatchOf(selected!.StringId) : null;
         bool covers = sketch is null && patch is null && patched.ContainsKey(selected!.StringId); // the user's own instead of a patch
         var title = sketch is not null ? "EDITING OUTFIT: " + sketch.Outfit : patch is not null ? "FROM PATCH: " + patch.Name : "YOUR ASSIGNMENT";
-        int titleWidth = covers ? width - 88 : mine.Width;
+        bool keepsOwn = sketch is null && KeepsOwn(selected!.StringId); // a patch instead of the user's own
+        int titleWidth = covers || keepsOwn ? width - 100 : mine.Width;
         w.Add(Label("nw.mine", Fit(title, titleWidth), mine.X, TitleY, titleWidth));
-        if (covers) w.Add(Button("nw.usePatch", "Use patch", usePatch, mine.X + width - 84, TitleY - 2, 84, "", centeredStyle));
+        if (covers) w.Add(Button("nw.usePatch", "Use patch", usePatch, mine.X + width - 96, TitleY - 2, 96, "", centeredStyle));
+        if (keepsOwn) w.Add(Button("nw.useOwn", "Use profile", useOwn, mine.X + width - 96, TitleY - 2, 96, "", centeredStyle));
         if (sketch is null)
         {
             BuildOutfitButtons(w, draft, width);

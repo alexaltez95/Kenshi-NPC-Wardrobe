@@ -107,14 +107,14 @@ A patch is a small mod with NPC assignments made in this editor. Whoever uses it
 
 To use patches, enable them in the launcher like any other mod. In the editor, open the profile list and click **Patches**:
 
-- **On / Off** says whether the profile in use takes that patch. Import your save afterwards.
+- **Enable** and **Disable** choose whether the profile in use takes that patch. Import your save afterwards.
 - A mod the patch needs and you have not enabled is listed under it. Gear and NPCs that you do not have are skipped, and the rest of the patch still works.
 
-When several patches have the same NPC, the last one in the load order wins. Your own assignments always win over patches. NPCs that get their gear from a patch are in **Modified**, and show FROM PATCH instead of YOUR ASSIGNMENT:
+When several patches have the same NPC, the last one in the load order wins. Your own assignments win over patches, unless you choose otherwise. NPCs that get their gear from a patch are in **Modified**, and show FROM PATCH instead of YOUR ASSIGNMENT:
 
 - Any change you make to one is saved as your own assignment. The patch does not change.
 - **Enabled: no** and **Save** leaves that NPC as the game has it.
-- **Use patch** and **Save** drops your own assignment and goes back to the patch.
+- **Use patch**, on an NPC that has both, makes it use the patch and keeps your own assignment for later. **Use profile** goes back to yours. While it uses the patch, its gear cannot be changed.
 
 To make a patch from the profile in use:
 

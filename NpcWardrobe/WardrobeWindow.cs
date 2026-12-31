@@ -121,6 +121,7 @@ sealed partial class WardrobeWindow : IUiExtension
                 if (found.Count == 1) saved[found[0].StringId] = WithIds(a);
             }
             patched = Patches.ByNpc(config);
+            fromPatch = config.FromPatch.Where(id => saved.TryGetValue(id, out var a) && !Patches.SaysNothing(a)).ToHashSet();
         }
         catch (Exception e)
         {
@@ -201,6 +202,7 @@ sealed partial class WardrobeWindow : IUiExtension
                 if (index >= 0) config.Assignments.RemoveAt(index);
                 // An NPC of a patch can be left as the game has it, with nothing assigned.
                 if (!draft.IsEmpty() || !draft.Enabled && patched.ContainsKey(id)) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
+                else config.FromPatch.Remove(id); // nothing left to choose from
             }
             Store.Save(Store.Active, config);
             foreach (var id in ids)
@@ -288,7 +290,7 @@ sealed partial class WardrobeWindow : IUiExtension
     // The outfit that Save outfit replaces: the edited one, or the one this NPC follows or followed until its unsaved changes.
     Outfit? CurrentOutfit()
     {
-        if (selected is null) return null;
+        if (selected is null || sketch is null && PatchOf(selected.StringId) is not null) return null;
         var name = sketch?.Outfit ?? Current(selected.StringId).Outfit;
         if (name == "") basedOn.TryGetValue(selected.StringId, out name);
         return name is null ? null : outfits.Find(o => o.IsNamed(name));
@@ -354,6 +356,7 @@ sealed partial class WardrobeWindow : IUiExtension
 
         // This NPC now has the same gear, so it follows the outfit too: already saved like that, or once it is saved.
         var id = selected!.StringId;
+        if (KeepsOwn(id)) return;
         basedOn.Remove(id);
         if (saved.TryGetValue(id, out var a) && outfit.IsNamed(a.Outfit) && a.Enabled == Current(id).Enabled) drafts.Remove(id);
         else
@@ -366,7 +369,7 @@ sealed partial class WardrobeWindow : IUiExtension
     // Puts the outfit in place of what the NPC had assigned. Like any other edit, it is kept only after Save.
     void ApplyOutfit(string name)
     {
-        if (selected is null || IsEditing() || outfits.Find(o => o.Name == name) is not { } outfit) return;
+        if (selected is null || IsEditing() || UsesPatch() || outfits.Find(o => o.Name == name) is not { } outfit) return;
         var draft = new Assignment { Npc = selected.StringId };
         outfit.ApplyTo(draft);
         drafts[selected.StringId] = draft;
@@ -693,7 +696,7 @@ sealed partial class WardrobeWindow : IUiExtension
 
     void Change(Action<Assignment> change, bool isGear = true)
     {
-        if (selected is null) return;
+        if (selected is null || sketch is null && UsesPatch()) return;
         KeepRolled();
         var draft = sketch ?? Draft(selected.StringId);
         change(draft);

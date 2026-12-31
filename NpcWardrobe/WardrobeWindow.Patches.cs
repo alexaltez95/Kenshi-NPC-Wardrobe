@@ -7,13 +7,14 @@ namespace NpcWardrobe;
 sealed partial class WardrobeWindow
 {
     Dictionary<string, (Patch Patch, Assignment Assignment)> patched = new(); // by NPC ID, with the profile in use
+    HashSet<string> fromPatch = new(); // NPCs that use the patch and keep a saved assignment for later
 
     string patchName = "";
     HashSet<string> leftOut = new(); // NPCs not to export
     int exportPage;
 
     string showPatches = "", togglePatch = "", startExport = "", namePatch = "", exportPatch = "", includeNpc = "", includeAll = "",
-        exportPaging = "", usePatch = "";
+        exportPaging = "", usePatch = "", useOwn = "";
 
     void RegisterPatches(UiRegistration ui)
     {
@@ -35,13 +36,8 @@ sealed partial class WardrobeWindow
         includeNpc = ui.RegisterAction("includeNpc", c => { if (!leftOut.Remove(c.Argument)) leftOut.Add(c.Argument); });
         includeAll = ui.RegisterAction("includeAll", c => leftOut = c.Argument == "all" ? new() : Exportable().Select(e => e.Npc.StringId).ToHashSet());
         exportPaging = ui.RegisterAction("exportPaging", c => exportPage += c.Argument == "next" ? 1 : -1);
-        usePatch = ui.RegisterAction("usePatch", c =>
-        {
-            if (selected is null || IsEditing()) return;
-            drafts[selected.StringId] = new Assignment { Npc = selected.StringId };
-            basedOn.Remove(selected.StringId);
-            status = "The patch is used for this NPC. Click Save to keep it.";
-        });
+        usePatch = ui.RegisterAction("usePatch", c => ChooseSource(true));
+        useOwn = ui.RegisterAction("useOwn", c => ChooseSource(false));
     }
 
     // The user's own assignment of an NPC, unsaved or saved; null when it has none or an empty one.
@@ -49,7 +45,42 @@ sealed partial class WardrobeWindow
         (drafts.GetValueOrDefault(id) ?? saved.GetValueOrDefault(id)) is { } a && !Patches.SaysNothing(a) ? a : null;
 
     // The patch that an NPC gets its assignment from, if any.
-    Patch? PatchOf(string id) => patched.TryGetValue(id, out var p) && Own(id) is null ? p.Patch : null;
+    Patch? PatchOf(string id) => patched.TryGetValue(id, out var p) && (fromPatch.Contains(id) || Own(id) is null) ? p.Patch : null;
+
+    // Whether an NPC uses a patch while the profile keeps another assignment for it.
+    bool KeepsOwn(string id) => fromPatch.Contains(id) && patched.ContainsKey(id);
+
+    // Changing the gear of such an NPC would replace the assignment that is kept, so it has to be back in use first.
+    bool UsesPatch()
+    {
+        if (!KeepsOwn(selected!.StringId)) return false;
+        status = "This NPC uses the patch. Click Use profile to go back to your own gear and change it.";
+        return true;
+    }
+
+    // Switches the selected NPC between the patch and the profile's own assignment, which is never lost. Saved at once.
+    void ChooseSource(bool patch)
+    {
+        if (selected is null || IsEditing()) return;
+        var id = selected.StringId;
+        if (patch && drafts.ContainsKey(id)
+            && !Confirmed("This NPC has unsaved changes. Save them first, or click Use patch again to lose them.")) return;
+        Try(() =>
+        {
+            var profile = Store.Load();
+            profile.FromPatch.Remove(id);
+            if (patch) profile.FromPatch.Add(id);
+            Store.Save(Store.Active, profile);
+            if (patch)
+            {
+                drafts.Remove(id);
+                basedOn.Remove(id);
+            }
+            Reload();
+            status = (patch ? "This NPC uses the patch. Your own gear is kept." : "This NPC uses the profile's own gear.")
+                + " Now IMPORT your save, no restart needed.";
+        });
+    }
 
     void TogglePatch(string name) => Try(() =>
     {
@@ -58,7 +89,7 @@ sealed partial class WardrobeWindow
         if (!on) profile.PatchesOff.Add(name);
         Store.Save(Store.Active, profile);
         Reload();
-        status = $"\"{name}\" is {(on ? "on" : "off")} in this profile. Now IMPORT your save, no restart needed (loading is not enough).";
+        status = $"\"{name}\" is {(on ? "enabled" : "disabled")} in this profile. Now IMPORT your save, no restart needed (loading is not enough).";
     });
 
     // What can go in a patch: the saved assignments of the profile in use, not those that come from other patches.
@@ -105,12 +136,12 @@ sealed partial class WardrobeWindow
         foreach (var patch in Patches.Loaded)
         {
             bool on = patch.Problem is null && Patches.IsOn(patch, config);
-            int used = patched.Count(p => p.Value.Patch == patch && Own(p.Key) is null);
-            var note = $"  ({patch.Assignments.Count} NPCs)";
-            list.Children.Add(Label("nw.patch." + n, Fit(patch.Name, width - 60 - note.Length * 8) + note, 0, y, width - 56));
+            int used = patched.Count(p => PatchOf(p.Key) == patch);
+            var note = $"  ({patch.Assignments.Count} NPCs{(on ? "" : ", off")})";
+            list.Children.Add(Label("nw.patch." + n, Fit(patch.Name, width - 86 - note.Length * 8) + note, 0, y, width - 82));
             if (patch.Problem is null)
-                list.Children.Add(Button("nw.togglePatch." + n, on ? "On" : "Off", togglePatch,
-                    width - 50, y, 50, patch.Name, on ? centeredStyle : rowStyle));
+                list.Children.Add(Button("nw.togglePatch." + n, on ? "Disable" : "Enable", togglePatch,
+                    width - 76, y, 76, patch.Name, centeredStyle));
             n++;
             y += Row;
             if (patch.Problem is { } problem) Line("Not used: " + problem);

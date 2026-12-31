@@ -136,15 +136,23 @@ static class Patches
         return result;
     }
 
-    // Everything to apply: the profile's own assignments, and those of the patches for the NPCs it says nothing of.
+    // Everything to apply: the profile's own assignments, and those of the patches for the NPCs it says nothing of
+    // or that were told to use the patch.
     // An own assignment that is not enabled still counts: it keeps the NPC as the game has it.
     public static List<Assignment> Effective(GameDatabase data, Config profile)
     {
         var patched = ByNpc(profile);
+        var own = profile.Assignments.Where(a => !SaysNothing(a)).ToList();
         if (patched.Count > 0)
-            foreach (var a in profile.Assignments.Where(a => !SaysNothing(a)))
-                if (Records.Find(data, a.Npc, FcsRecordType.Character) is { Count: 1 } npc) patched.Remove(npc[0].StringId);
-        return profile.Assignments.Where(a => a.Enabled).Concat(patched.Values.Select(p => p.Assignment)).ToList();
+            own.RemoveAll(a =>
+            {
+                if (Records.Find(data, a.Npc, FcsRecordType.Character) is not { Count: 1 } npc) return false;
+                var id = npc[0].StringId;
+                if (profile.FromPatch.Contains(id)) return patched.ContainsKey(id);
+                patched.Remove(id);
+                return false;
+            });
+        return own.Where(a => a.Enabled).Concat(patched.Values.Select(p => p.Assignment)).ToList();
     }
 
     public static bool SaysNothing(Assignment a) => a.Enabled && a.IsEmpty();

@@ -48,6 +48,9 @@ public sealed class Config
     // Names of the patches this profile does not use, and the last one made from it.
     public List<string> PatchesOff { get; set; } = new();
     public PatchExport? Patch { get; set; }
+
+    // IDs of the NPCs that use a patch although this profile has an assignment for them, which is kept.
+    public List<string> FromPatch { get; set; } = new();
 }
 
 // A named set of gear. NPCs it is applied to follow it: they change when it does.
