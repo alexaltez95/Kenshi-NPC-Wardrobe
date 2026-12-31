@@ -19,6 +19,7 @@ It was called NPC Wardrobe before. The mod folder, the files and the mod id keep
 - See a list of the NPCs you have modified, grouped by faction.
 - Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
 - Profiles: keep several sets of assignments, for different games or to try things out, and switch between them.
+- Patches: share your NPCs with others as a mod, and use the ones they share.
 
 ## Requirements
 
@@ -88,7 +89,7 @@ In the **Outfits** panel, click an outfit to open it:
 
 A profile is a complete set of assignments. One is in use at a time; the button beside **Close** shows which one and opens the list. What you had before profiles is **Default**, which cannot be renamed or deleted.
 
-- **New empty profile** starts with every NPC as the game has it.
+- **New empty profile** starts with no assignments.
 - **Use** switches to a profile. As with any other change, import your save afterwards.
 - **Duplicate** copies a profile and uses the copy. Unsaved changes go to the copy, so you can try something and leave the original alone.
 - **Rename** and **Delete** do just that.
@@ -99,6 +100,27 @@ Outfits are shared by all profiles, but a profile can have its own version of on
 - **All profiles** changes the shared version and replaces any version of their own that profiles had.
 
 **Use shared version**, in the **Outfits** panel, drops the profile's own version. Renaming or deleting an outfit applies to all profiles.
+
+### Patches
+
+A patch is a small mod with NPC assignments made in this editor. Whoever uses it needs this mod and the mods the gear comes from.
+
+To use patches, enable them in the launcher like any other mod. In the editor, open the profile list and click **Patches**:
+
+- **On / Off** says whether the profile in use takes that patch. Import your save afterwards.
+- A mod the patch needs and you have not enabled is listed under it. Gear and NPCs that you do not have are skipped, and the rest of the patch still works.
+
+When several patches have the same NPC, the last one in the load order wins. Your own assignments always win over patches. NPCs that get their gear from a patch are in **Modified**, and show FROM PATCH instead of YOUR ASSIGNMENT:
+
+- Any change you make to one is saved as your own assignment. The patch does not change.
+- **Enabled: no** and **Save** leaves that NPC as the game has it.
+- **Use patch** and **Save** drops your own assignment and goes back to the patch.
+
+To make a patch from the profile in use:
+
+1. Save your changes, then open the profile list, **Patches**, **Export this profile as a patch**.
+2. Untick the NPCs you do not want in it, type a name and click **Export**. NPCs that come from other patches are not included.
+3. The patch is now a mod in `Kenshi/mods`. Export again with the same name to update it; the author and description typed in FCS stay.
 
 ## Files
 

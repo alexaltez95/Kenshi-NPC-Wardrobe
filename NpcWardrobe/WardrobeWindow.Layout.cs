@@ -151,9 +151,11 @@ sealed partial class WardrobeWindow
         w.Add(Button("nw.profile", Fit("Profile: " + Store.Active, profileWidth), editProfiles,
             width - Margin - 88 - profileWidth, 8, profileWidth, "", centeredStyle));
 
-        switch (selected is null && panel != LeftPanel.Profiles ? LeftPanel.Npcs : panel)
+        switch (selected is null && panel is not (LeftPanel.Profiles or LeftPanel.Patches or LeftPanel.Export) ? LeftPanel.Npcs : panel)
         {
             case LeftPanel.Profiles: BuildProfiles(w); break;
+            case LeftPanel.Patches: BuildPatches(w); break;
+            case LeftPanel.Export: BuildExport(w); break;
             case LeftPanel.Npcs: BuildNpcs(w); break;
             case LeftPanel.Quality: BuildQuality(w); break;
             case LeftPanel.Outfits: BuildOutfits(w); break;
@@ -226,7 +228,7 @@ sealed partial class WardrobeWindow
 
     void BuildNpcs(IList<UiNode> w)
     {
-        int modified = saved.Keys.Union(drafts.Keys).Count(IsModified);
+        int modified = saved.Keys.Union(drafts.Keys).Union(patched.Keys).Count(IsModified);
         int half = (left.Width - 8) / 2;
         w.Add(Button("nw.allNpcs", $"All NPCs ({npcs.Count})", showModified, left.X, ToolbarY, half, "no",
             onlyModified ? rowStyle : buttonStyle));
@@ -279,7 +281,7 @@ sealed partial class WardrobeWindow
                 continue;
             }
             var mark = drafts.ContainsKey(npc.StringId) ? "+ " : saved.ContainsKey(npc.StringId) ? "* " : "";
-            var note = onlyModified ? "  " + Summary(Current(npc.StringId)) : KindOf(npc) == 0 ? "  (unique)" : "";
+            var note = onlyModified ? "  " + (PatchOf(npc.StringId) is null ? Summary(Current(npc.StringId)) : "(patch)") : KindOf(npc) == 0 ? "  (unique)" : "";
             var name = Fit(mark + npc.Name, width - indent - note.Length * 8);
             list.Children.Add(Button("nw.npc." + row, name + note, selectNpc,
                 indent, row * Row, width - indent, npc.StringId, npc == selected ? buttonStyle : rowStyle));
@@ -357,8 +359,12 @@ sealed partial class WardrobeWindow
     void BuildAssignment(IList<UiNode> w, Assignment draft)
     {
         int width = mine.Width - 18, y = 0, n = 0, top = ListY;
-        w.Add(Label("nw.mine", sketch is null ? "YOUR ASSIGNMENT" : Fit("EDITING OUTFIT: " + sketch.Outfit, mine.Width),
-            mine.X, TitleY, mine.Width));
+        var patch = sketch is null ? PatchOf(selected!.StringId) : null;
+        bool covers = sketch is null && patch is null && patched.ContainsKey(selected!.StringId); // the user's own instead of a patch
+        var title = sketch is not null ? "EDITING OUTFIT: " + sketch.Outfit : patch is not null ? "FROM PATCH: " + patch.Name : "YOUR ASSIGNMENT";
+        int titleWidth = covers ? width - 88 : mine.Width;
+        w.Add(Label("nw.mine", Fit(title, titleWidth), mine.X, TitleY, titleWidth));
+        if (covers) w.Add(Button("nw.usePatch", "Use patch", usePatch, mine.X + width - 84, TitleY - 2, 84, "", centeredStyle));
         if (sketch is null)
         {
             BuildOutfitButtons(w, draft, width);

@@ -26,7 +26,8 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
             Store.BackUpOnce();
             Export(data.Data);
             report.AppendLine("Profile: " + Store.Active);
-            foreach (var a in Store.Load().Assignments.Where(a => a.Enabled))
+            LoadPatches(data);
+            foreach (var a in Patches.Effective(data.Data, Store.Load()))
                 Apply(data, a);
         }
         catch (Exception e)
@@ -34,6 +35,13 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
             report.AppendLine("ERROR: " + e);
         }
         Store.Write("report.txt", report.ToString());
+    }
+
+    // Without patches, the user's own assignments still work.
+    void LoadPatches(ModDataContext data)
+    {
+        try { Patches.Load(data.Data, data.Name, line => report.AppendLine(line)); }
+        catch (Exception e) { report.AppendLine("ERROR: cannot look for patches. " + e); }
     }
 
     public void Initialize(ModContext c)
@@ -64,7 +72,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
         try
         {
             var assignments = new Dictionary<string, List<Assignment>>();
-            foreach (var a in Store.Load().Assignments.Where(a => a.Enabled))
+            foreach (var a in Patches.Effective(data, Store.Load()))
             {
                 var found = Records.Find(data, a.Npc, FcsRecordType.Character);
                 if (found.Count != 1) continue;

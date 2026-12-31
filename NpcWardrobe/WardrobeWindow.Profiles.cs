@@ -200,12 +200,12 @@ sealed partial class WardrobeWindow
             if (!used.Any(p => Store.Same(p, $"{stem} {i}"))) return $"{stem} {i}";
     }
 
-    void Try(Action action)
+    void Try(Action action, string failed = "Could not change the profile (see log)")
     {
         try { action(); }
         catch (Exception e)
         {
-            status = "Could not change the profile (see log)";
+            status = failed;
             log("NpcWardrobe: " + e);
         }
     }
@@ -215,7 +215,12 @@ sealed partial class WardrobeWindow
         w.Add(Label("nw.profilesTitle", $"PROFILES: {profiles.Count}", left.X, ToolbarY, left.Width - 90));
         w.Add(Button("nw.cancel", "Done", cancel, left.X + left.Width - 80, ToolbarY, 80, "", centeredStyle));
         if (naming == Naming.NewProfile) BuildNameBox(w, "nw.newProfile", saveNewProfile, left.X, 70, left.Width);
-        else w.Add(Button("nw.newProfile", "New empty profile", newProfile, left.X, 70, left.Width, "", centeredStyle));
+        else
+        {
+            int half = (left.Width - 8) / 2;
+            w.Add(Button("nw.newProfile", "New empty profile", newProfile, left.X, 70, half, "", centeredStyle));
+            w.Add(Button("nw.patches", $"Patches ({Patches.Loaded.Count})", showPatches, left.X + half + 8, 70, half, "", centeredStyle));
+        }
 
         var list = Scroll("nw.profileList", left.X, 104, left.Width, bottom);
         int width = left.Width - 18, y = 0, n = 0;

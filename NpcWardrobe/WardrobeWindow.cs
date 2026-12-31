@@ -38,7 +38,7 @@ sealed partial class WardrobeWindow : IUiExtension
     public bool IsOpen;
     string npcFilter = "", itemFilter = "", status = "";
     GameRecord? selected;
-    enum LeftPanel { Npcs, Clothing, Weapons, Quality, Outfits, Profiles }
+    enum LeftPanel { Npcs, Clothing, Weapons, Quality, Outfits, Profiles, Patches, Export }
     LeftPanel panel; // what the first column shows
     bool onlyModified;
 
@@ -120,6 +120,7 @@ sealed partial class WardrobeWindow : IUiExtension
                 var found = Records.Find(data, a.Npc, FcsRecordType.Character);
                 if (found.Count == 1) saved[found[0].StringId] = WithIds(a);
             }
+            patched = Patches.ByNpc(config);
         }
         catch (Exception e)
         {
@@ -142,14 +143,14 @@ sealed partial class WardrobeWindow : IUiExtension
         return copy;
     }
 
-    // The assignment to show for an NPC: the unsaved one if there is one.
+    // The assignment to show for an NPC: the unsaved one if there is one, then the saved one, then the one of a patch.
     Assignment Current(string id) =>
-        drafts.TryGetValue(id, out var d) ? d : saved.TryGetValue(id, out var s) ? s : new Assignment();
+        PatchOf(id) is not null ? patched[id].Assignment : drafts.TryGetValue(id, out var d) ? d : saved.TryGetValue(id, out var s) ? s : new Assignment();
 
     // What the window shows and changes: the outfit being edited, or the selected NPC's assignment.
     Assignment Shown => sketch ?? Current(selected!.StringId);
 
-    bool IsModified(string id) => saved.ContainsKey(id) || drafts.TryGetValue(id, out var d) && !d.IsEmpty();
+    bool IsModified(string id) => saved.ContainsKey(id) || patched.ContainsKey(id) || drafts.TryGetValue(id, out var d) && !d.IsEmpty();
 
     // Pieces that compete for the same place: one body part, or all the weapons.
     string GroupOf(string item) => data.Find(item) is { Type: FcsRecordType.Armour } r ? "slot" + Gear.Slot(r) : "weapon";
@@ -177,6 +178,8 @@ sealed partial class WardrobeWindow : IUiExtension
 
     Assignment Draft(string id)
     {
+        // Changing what a patch gives starts from a copy of it.
+        if (PatchOf(id) is not null) return drafts[id] = patched[id].Assignment.Copy();
         if (!drafts.TryGetValue(id, out var draft))
             drafts[id] = draft = saved.TryGetValue(id, out var a) ? a.Copy() : new Assignment { Npc = id };
         return draft;
@@ -189,14 +192,15 @@ sealed partial class WardrobeWindow : IUiExtension
             config = Store.Load(); // re-read so manual edits are not lost
             foreach (var id in ids)
             {
-                var draft = Draft(id).Copy();
+                if (!drafts.TryGetValue(id, out var draft)) continue;
                 var index = config.Assignments.FindIndex(a =>
                 {
                     var found = Records.Find(data, a.Npc, FcsRecordType.Character);
                     return found.Count == 1 && found[0].StringId == id;
                 });
                 if (index >= 0) config.Assignments.RemoveAt(index);
-                if (!draft.IsEmpty()) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
+                // An NPC of a patch can be left as the game has it, with nothing assigned.
+                if (!draft.IsEmpty() || !draft.Enabled && patched.ContainsKey(id)) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
             }
             Store.Save(Store.Active, config);
             foreach (var id in ids)
@@ -628,6 +632,7 @@ sealed partial class WardrobeWindow : IUiExtension
         deleteOutfit = ui.RegisterAction("deleteOutfit", c => DeleteOutfit(c.Argument));
 
         RegisterProfiles(ui);
+        RegisterPatches(ui);
 
         ui.Contribute(UiSlots.Overlay, BuildSafely, 0, null);
         TitleMenu.Register(ui, BuildSafely, centeredStyle);

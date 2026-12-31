@@ -44,6 +44,10 @@ public sealed class Config
 
     // This profile's own versions of shared outfits, used instead of the shared one with the same name.
     public List<Outfit> Outfits { get; set; } = new();
+
+    // Names of the patches this profile does not use, and the last one made from it.
+    public List<string> PatchesOff { get; set; } = new();
+    public PatchExport? Patch { get; set; }
 }
 
 // A named set of gear. NPCs it is applied to follow it: they change when it does.
@@ -354,12 +358,12 @@ static class Store
         return names;
     }
 
-    // Why a text cannot name a profile, which is also the name of its file; null when it can.
+    // Why a text cannot name a profile or a patch, which is also the name of its file; null when it can.
     public static string? NameProblem(string name)
     {
-        if (name.Trim() == "") return "Type a name for the profile first.";
+        if (name.Trim() == "") return "Type a name first.";
         if (name != name.Trim() || name.EndsWith('.') || name.Any(c => c < ' ' || "<>:\"/\\|?*".Contains(c)))
-            return "A profile name cannot end in a dot or have any of these: < > : \" / \\ | ? *";
+            return "A name cannot end in a dot or have any of these: < > : \" / \\ | ? *";
         var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
         bool reserved = stem is "CON" or "PRN" or "AUX" or "NUL"
             || stem.Length == 4 && stem[..3] is "COM" or "LPT" && char.IsAsciiDigit(stem[3]);
@@ -411,7 +415,7 @@ static class Store
     public static List<Outfit> LoadOutfits() => Read<List<Outfit>>(OutfitsPath) ?? new();
 
     // Null when there is no such file. An error names the file, to know which one to repair.
-    static T? Read<T>(string path) where T : class
+    public static T? Read<T>(string path) where T : class
     {
         if (!File.Exists(path)) return null;
         try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options); }
@@ -420,7 +424,7 @@ static class Store
 
     public static void SaveOutfits(List<Outfit> outfits) => Save(OutfitsPath, outfits);
 
-    static void Save<T>(string path, T content)
+    public static void Save<T>(string path, T content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
