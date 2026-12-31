@@ -378,7 +378,7 @@ static class Store
     public static Config Load(string profile)
     {
         var path = FileOf(profile);
-        if (IsDefault(profile) && !File.Exists(path)) Save(path, ImportOldFile());
+        if (IsDefault(profile) && !File.Exists(path)) return new Config(); // nothing saved yet
         var config = Read<Config>(path) ?? throw new InvalidDataException("Not found: " + path);
         try { Outfit.Update(config.Assignments, Outfit.SeenBy(config, LoadOutfits())); }
         catch (InvalidDataException) { } // the window reports it; the NPCs keep the copy of their outfit
@@ -401,20 +401,6 @@ static class Store
         File.Delete(FileOf(profile));
     }
 
-    // Copies the files as they were before the first version with profiles, in case it has to be undone.
-    public static void BackUpOnce()
-    {
-        if (File.Exists(SettingsPath)) return;
-        var backup = Path.Combine(Folder, "backup-before-profiles");
-        foreach (var file in new[] { DefaultPath, OutfitsPath }.Where(File.Exists))
-        {
-            Directory.CreateDirectory(backup);
-            var copy = Path.Combine(backup, Path.GetFileName(file));
-            if (!File.Exists(copy)) File.Copy(file, copy);
-        }
-        Active = DefaultProfile;
-    }
-
     public static List<Outfit> LoadOutfits() => Read<List<Outfit>>(OutfitsPath) ?? new();
 
     // Null when there is no such file. An error names the file, to know which one to repair.
@@ -433,37 +419,5 @@ static class Store
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(content, Options));
         File.Move(temp, path, true);
-    }
-
-    // One-time import of the v0.2 file (Spanish keys). The old file is left as is.
-    static Config ImportOldFile()
-    {
-        var config = new Config();
-        var old = Path.Combine(Folder, "asignaciones.json");
-        if (!File.Exists(old)) return config;
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(old), new JsonDocumentOptions
-            { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        if (!doc.RootElement.TryGetProperty("asignaciones", out var entries)) return config;
-
-        foreach (var e in entries.EnumerateArray())
-        {
-            string Text(string key, string fallback) =>
-                e.TryGetProperty(key, out var v) ? v.GetString() ?? fallback : fallback;
-            List<string> Strings(string key) => e.TryGetProperty(key, out var v)
-                ? v.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList()
-                : new();
-
-            config.Assignments.Add(new Assignment
-            {
-                Npc = Text("npc", ""),
-                Mode = Text("modo", "slot") switch
-                    { "reemplazar" => "replace", "agregar" => "add", _ => "slot" },
-                Clothing = Strings("ropa"),
-                Weapons = Strings("armas"),
-                Enabled = !e.TryGetProperty("activo", out var on) || on.GetBoolean()
-            });
-        }
-        return config;
     }
 }

@@ -23,7 +23,6 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
     {
         try
         {
-            Store.BackUpOnce();
             Export(data.Data);
             report.AppendLine("Profile: " + Store.Active);
             LoadPatches(data);

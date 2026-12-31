@@ -124,7 +124,7 @@ To make a patch from the profile in use:
 
 ## Files
 
-The assignments of the Default profile are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. In the same folder, `profiles` has one file per profile, `outfits.json` the shared outfits, `settings.json` the profile in use, and `backup-before-profiles` a copy of your files from before the first version with profiles.
+The assignments of the Default profile are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. In the same folder, `profiles` has one file per profile, `outfits.json` the shared outfits, and `settings.json` the profile in use.
 
 ## License
 
