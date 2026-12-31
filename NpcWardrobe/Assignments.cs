@@ -37,9 +37,13 @@ public sealed class Assignment
     };
 }
 
+// The contents of a profile.
 public sealed class Config
 {
     public List<Assignment> Assignments { get; set; } = new();
+
+    // This profile's own versions of shared outfits, used instead of the shared one with the same name.
+    public List<Outfit> Outfits { get; set; } = new();
 }
 
 // A named set of gear. NPCs it is applied to follow it: they change when it does.
@@ -73,6 +77,10 @@ public sealed class Outfit
         a.WeaponQuality = new(WeaponQuality);
         a.Weights = new(Weights);
     }
+
+    // The outfits a profile sees: its own versions first, then the shared ones it has no version of.
+    public static List<Outfit> SeenBy(Config profile, List<Outfit> shared) =>
+        profile.Outfits.Concat(shared.Where(s => !profile.Outfits.Any(o => o.IsNamed(s.Name)))).ToList();
 
     // Brings assignments that follow an outfit up to date.
     public static void Update(IEnumerable<Assignment> assignments, List<Outfit> outfits)
@@ -278,8 +286,19 @@ static class Store
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Meitou", "NpcWardrobe");
 
-    static string FilePath => Path.Combine(Folder, "assignments.json");
+    // The profile from before there were profiles. It keeps its old file, and cannot be renamed or deleted.
+    public const string DefaultProfile = "Default";
+
+    static string DefaultPath => Path.Combine(Folder, "assignments.json");
+    static string ProfilesFolder => Path.Combine(Folder, "profiles");
     static string OutfitsPath => Path.Combine(Folder, "outfits.json");
+    static string SettingsPath => Path.Combine(Folder, "settings.json");
+
+    static string FileOf(string profile) =>
+        IsDefault(profile) ? DefaultPath : Path.Combine(ProfilesFolder, profile + ".json");
+
+    public static bool IsDefault(string profile) => Same(profile, DefaultProfile);
+    public static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     static readonly JsonSerializerOptions Options = new()
     {
@@ -297,27 +316,113 @@ static class Store
         File.WriteAllText(Path.Combine(Folder, file), text, new UTF8Encoding(true));
     }
 
-    public static Config Load()
+    sealed class Settings
     {
-        Directory.CreateDirectory(Folder);
-        if (!File.Exists(FilePath)) Save(ImportOldFile());
-        var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Options) ?? new();
-        try { Outfit.Update(config.Assignments, LoadOutfits()); }
-        catch (JsonException) { } // the window reports it; the NPCs keep the copy of their outfit
+        public string Profile { get; set; } = DefaultProfile;
+    }
+
+    static string? active;
+
+    // The profile in use, remembered between sessions. Default if its file is gone.
+    public static string Active
+    {
+        get
+        {
+            if (active is null)
+            {
+                try { active = Read<Settings>(SettingsPath)?.Profile ?? DefaultProfile; }
+                catch (InvalidDataException) { active = DefaultProfile; }
+            }
+            // The name comes from a file, so only one that the window could have given is trusted as a file name.
+            if (!IsDefault(active) && (NameProblem(active) is not null || !File.Exists(FileOf(active)))) active = DefaultProfile;
+            return active;
+        }
+        set
+        {
+            Save(SettingsPath, new Settings { Profile = value });
+            active = value;
+        }
+    }
+
+    // Default first, then the others by name.
+    public static List<string> Profiles()
+    {
+        var names = new List<string> { DefaultProfile };
+        if (Directory.Exists(ProfilesFolder))
+            names.AddRange(Directory.EnumerateFiles(ProfilesFolder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f))
+                .Where(n => !IsDefault(n) && NameProblem(n) is null).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+        return names;
+    }
+
+    // Why a text cannot name a profile, which is also the name of its file; null when it can.
+    public static string? NameProblem(string name)
+    {
+        if (name.Trim() == "") return "Type a name for the profile first.";
+        if (name != name.Trim() || name.EndsWith('.') || name.Any(c => c < ' ' || "<>:\"/\\|?*".Contains(c)))
+            return "A profile name cannot end in a dot or have any of these: < > : \" / \\ | ? *";
+        var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+        bool reserved = stem is "CON" or "PRN" or "AUX" or "NUL"
+            || stem.Length == 4 && stem[..3] is "COM" or "LPT" && char.IsAsciiDigit(stem[3]);
+        return reserved ? $"Windows does not allow \"{name}\" as a file name. Type another name." : null;
+    }
+
+    public static Config Load() => Load(Active);
+
+    public static Config Load(string profile)
+    {
+        var path = FileOf(profile);
+        if (IsDefault(profile) && !File.Exists(path)) Save(path, ImportOldFile());
+        var config = Read<Config>(path) ?? throw new InvalidDataException("Not found: " + path);
+        try { Outfit.Update(config.Assignments, Outfit.SeenBy(config, LoadOutfits())); }
+        catch (InvalidDataException) { } // the window reports it; the NPCs keep the copy of their outfit
         return config;
     }
 
-    public static void Save(Config config) => Save(FilePath, config);
+    public static void Save(string profile, Config config) => Save<Config>(FileOf(profile), config);
 
-    public static List<Outfit> LoadOutfits() => File.Exists(OutfitsPath)
-        ? JsonSerializer.Deserialize<List<Outfit>>(File.ReadAllText(OutfitsPath), Options) ?? new()
-        : new();
+    public static void RenameProfile(string from, string to)
+    {
+        bool isActive = Same(from, Active);
+        File.Move(FileOf(from), FileOf(to));
+        if (isActive) Active = to;
+    }
+
+    public static void DeleteProfile(string profile)
+    {
+        if (IsDefault(profile)) return;
+        if (Same(profile, Active)) Active = DefaultProfile;
+        File.Delete(FileOf(profile));
+    }
+
+    // Copies the files as they were before the first version with profiles, in case it has to be undone.
+    public static void BackUpOnce()
+    {
+        if (File.Exists(SettingsPath)) return;
+        var backup = Path.Combine(Folder, "backup-before-profiles");
+        foreach (var file in new[] { DefaultPath, OutfitsPath }.Where(File.Exists))
+        {
+            Directory.CreateDirectory(backup);
+            var copy = Path.Combine(backup, Path.GetFileName(file));
+            if (!File.Exists(copy)) File.Copy(file, copy);
+        }
+        Active = DefaultProfile;
+    }
+
+    public static List<Outfit> LoadOutfits() => Read<List<Outfit>>(OutfitsPath) ?? new();
+
+    // Null when there is no such file. An error names the file, to know which one to repair.
+    static T? Read<T>(string path) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options); }
+        catch (JsonException e) { throw new InvalidDataException($"Cannot read {path}: {e.Message}", e); }
+    }
 
     public static void SaveOutfits(List<Outfit> outfits) => Save(OutfitsPath, outfits);
 
     static void Save<T>(string path, T content)
     {
-        Directory.CreateDirectory(Folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(content, Options));
         File.Move(temp, path, true);

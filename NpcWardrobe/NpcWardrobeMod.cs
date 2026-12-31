@@ -23,7 +23,9 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
     {
         try
         {
+            Store.BackUpOnce();
             Export(data.Data);
+            report.AppendLine("Profile: " + Store.Active);
             foreach (var a in Store.Load().Assignments.Where(a => a.Enabled))
                 Apply(data, a);
         }
@@ -52,7 +54,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
             _ => window.IsOpen = !window.IsOpen, keys);
         TitleMenu.Start(window, toggle, c.Harmony, c.Log);
 
-        c.Log($"NpcWardrobe: {originals.Count} NPCs edited. Folder: {Store.Folder}");
+        c.Log($"NpcWardrobe: {originals.Count} NPCs edited, profile \"{Store.Active}\". Folder: {Store.Folder}");
     }
 
     // Brings the game data in line with the assignments file. Meitou does not officially support changing records after
@@ -93,7 +95,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
     // Shows how each edited NPC ended up.
     void WriteVerification(GameDatabase db)
     {
-        var text = new StringBuilder();
+        var text = new StringBuilder($"Profile: {Store.Active}\n");
         foreach (var id in originals.Keys)
         {
             var npc = db.Find(id);

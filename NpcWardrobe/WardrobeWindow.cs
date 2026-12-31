@@ -38,15 +38,15 @@ sealed partial class WardrobeWindow : IUiExtension
     public bool IsOpen;
     string npcFilter = "", itemFilter = "", status = "";
     GameRecord? selected;
-    enum LeftPanel { Npcs, Clothing, Weapons, Quality, Outfits }
+    enum LeftPanel { Npcs, Clothing, Weapons, Quality, Outfits, Profiles }
     LeftPanel panel; // what the first column shows
     bool onlyModified;
 
-    // Saved outfits, by name. The open one shows its contents in the list.
+    // Outfits of the profile in use, by name. The open one shows its contents in the list.
     List<Outfit> outfits = new();
-    string outfitName = "", outfitFilter = "", openOutfit = "";
+    string typedName = "", outfitFilter = "", openOutfit = "";
     const string NothingToSave = "Nothing to save: add clothing, weapons or a quality first.";
-    enum Naming { None, New, Rename }
+    enum Naming { None, New, Rename, NewProfile, CopyProfile, RenameProfile }
     Naming naming; // what the name being typed is for
     Assignment? sketch; // the outfit being edited, worn by the selected NPC only in this window
     readonly Dictionary<string, string> basedOn = new(); // the outfit an NPC followed before its unsaved changes
@@ -102,7 +102,7 @@ sealed partial class WardrobeWindow : IUiExtension
         weapons = Sorted(FcsRecordType.Weapon);
         factions = new Factions(data);
         Reload();
-        ChangeOutfits(list => false);
+        ChangeOutfits(false, (shared, profiles) => false);
     }
 
     List<GameRecord> Sorted(FcsRecordType type) => data.OfType(type)
@@ -123,7 +123,7 @@ sealed partial class WardrobeWindow : IUiExtension
         }
         catch (Exception e)
         {
-            status = "Cannot read assignments.json (see log)";
+            status = $"Cannot read the profile \"{Store.Active}\" (see log)";
             log("NpcWardrobe: " + e);
         }
     }
@@ -198,7 +198,7 @@ sealed partial class WardrobeWindow : IUiExtension
                 if (index >= 0) config.Assignments.RemoveAt(index);
                 if (!draft.IsEmpty()) config.Assignments.Insert(index >= 0 ? index : config.Assignments.Count, draft);
             }
-            Store.Save(config);
+            Store.Save(Store.Active, config);
             foreach (var id in ids)
             {
                 drafts.Remove(id);
@@ -217,34 +217,48 @@ sealed partial class WardrobeWindow : IUiExtension
     // How many saved NPCs follow an outfit.
     int Followers(Outfit outfit) => saved.Values.Count(a => outfit.IsNamed(a.Outfit));
 
-    // Reads the outfits again, so manual edits are not lost, and saves them if the change returns true.
+    // Reads the outfits again, so manual edits are not lost, and saves them if the change returns true. The change gets the
+    // shared outfits and the profiles it is for: the one in use or, for a change to the shared outfits, all of them.
     // NPCs that follow an outfit get its new gear, or keep the last one on their own if it is gone.
-    bool ChangeOutfits(Func<List<Outfit>, bool> change, (Outfit Old, string Name)? renamed = null)
+    bool ChangeOutfits(bool everywhere, Func<List<Outfit>, List<Config>, bool> change, (Outfit Old, string Name)? renamed = null)
     {
         try
         {
-            var list = Store.LoadOutfits();
-            if (change(list))
+            // Everything is read before anything is written, so a file that cannot be read stops the change as a whole.
+            var active = Store.Active;
+            var shared = Store.LoadOutfits();
+            var profiles = (everywhere ? Store.Profiles() : new() { active })
+                .Select(name => (Name: name, Config: Store.Load(name))).ToList();
+            var current = profiles.Find(p => Store.Same(p.Name, active)).Config;
+            if (change(shared, profiles.Select(p => p.Config).ToList()))
             {
-                config = Store.Load(); // with the outfits as they were
-                foreach (var a in config.Assignments.Concat(drafts.Values))
-                    if (renamed?.Old.IsNamed(a.Outfit) == true) a.Outfit = renamed.Value.Name;
+                void Bring(IReadOnlyCollection<Assignment> assignments, Config profile)
+                {
+                    foreach (var a in assignments)
+                        if (renamed?.Old.IsNamed(a.Outfit) == true) a.Outfit = renamed.Value.Name;
+                    var seen = Outfit.SeenBy(profile, shared);
+                    Release(assignments, seen);
+                    Outfit.Update(assignments, seen);
+                }
+                foreach (var (name, profile) in profiles)
+                {
+                    Bring(profile.Assignments, profile);
+                    Store.Save(name, profile);
+                }
+                Store.SaveOutfits(shared);
+                Bring(drafts.Values, current);
                 foreach (var (id, name) in basedOn.ToList())
                     if (renamed?.Old.IsNamed(name) == true) basedOn[id] = renamed.Value.Name;
-                Release(config.Assignments, list);
-                Outfit.Update(config.Assignments, list);
-                Store.Save(config);
-                Store.SaveOutfits(list);
-                Release(drafts.Values, list);
-                Outfit.Update(drafts.Values, list);
                 Reload();
             }
-            outfits = list.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            sharedOutfits = shared;
+            outfits = Outfit.SeenBy(current, shared).OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            ListProfiles();
             return true;
         }
         catch (Exception e)
         {
-            status = "Cannot read or save outfits.json (see log)";
+            status = "Cannot read or save the outfits (see log)";
             log("NpcWardrobe: " + e);
             return false;
         }
@@ -283,17 +297,18 @@ sealed partial class WardrobeWindow : IUiExtension
         var outfit = Outfit.From(old.Name, Shown);
         int others = OtherFollowers(old);
         if (Shown.IsEmpty()) status = NothingToSave;
+        else if (profiles.Count > 1 && (IsOwn(old) || !outfit.SameAs(old))) AskWhere(outfit, others);
         else if (others == 0 || outfit.SameAs(old)
             || Confirmed($"Other NPCs that use \"{old.Name}\" and will change too: {others}. Click Save outfit again to confirm."))
-            StoreOutfit(outfit);
+            StoreOutfit(outfit, true);
     }
 
     void SaveNewOutfit()
     {
         if (selected is null || sketch is not null) return;
-        var name = outfitName.Trim();
+        var name = typedName.Trim();
         if (Shown.IsEmpty()) status = NothingToSave;
-        else if (IsFree(name, null)) StoreOutfit(Outfit.From(name, Shown));
+        else if (IsFree(name, null)) StoreOutfit(Outfit.From(name, Shown), true);
     }
 
     // Checks a name for a new outfit, or for the one being renamed.
@@ -305,18 +320,25 @@ sealed partial class WardrobeWindow : IUiExtension
         return false;
     }
 
-    void StoreOutfit(Outfit outfit)
+    // Saves an outfit for all profiles, in place of any version they had, or as the version of the profile in use.
+    void StoreOutfit(Outfit outfit, bool everywhere)
     {
-        if (!ChangeOutfits(list =>
+        if (!ChangeOutfits(everywhere, (shared, profiles) =>
             {
-                list.RemoveAll(o => o.IsNamed(outfit.Name));
-                list.Add(outfit);
+                foreach (var profile in profiles) profile.Outfits.RemoveAll(o => o.IsNamed(outfit.Name));
+                if (everywhere)
+                {
+                    shared.RemoveAll(o => o.IsNamed(outfit.Name));
+                    shared.Add(outfit);
+                }
+                else if (shared.Find(o => o.IsNamed(outfit.Name))?.SameAs(outfit) != true) profiles[0].Outfits.Add(outfit);
                 return true;
             })) return;
 
         naming = Naming.None;
         openOutfit = outfit.Name;
-        status = $"Outfit \"{outfit.Name}\" saved.";
+        status = $"Outfit \"{outfit.Name}\" saved"
+            + (profiles.Count < 2 ? "." : everywhere ? " for all profiles." : $" for the profile \"{Store.Active}\" only.");
         int followers = Followers(outfit);
         if (followers > 0) status += $" NPCs updated: {followers}. IMPORT your save to see it.";
         if (sketch is not null)
@@ -375,13 +397,13 @@ sealed partial class WardrobeWindow : IUiExtension
 
     void RenameOutfit()
     {
-        var name = outfitName.Trim();
+        var name = typedName.Trim();
         if (IsEditing() || outfits.Find(o => o.Name == openOutfit) is not { } old || !IsFree(name, old)) return;
-        if (!ChangeOutfits(list =>
+        if (!ChangeOutfits(true, (shared, profiles) =>
             {
-                if (list.Find(o => o.IsNamed(old.Name)) is not { } outfit) return false;
-                outfit.Name = name;
-                return true;
+                var versions = shared.Concat(profiles.SelectMany(p => p.Outfits)).Where(o => o.IsNamed(old.Name)).ToList();
+                foreach (var outfit in versions) outfit.Name = name;
+                return versions.Count > 0;
             }, renamed: (old, name))) return;
         naming = Naming.None;
         openOutfit = name;
@@ -390,8 +412,9 @@ sealed partial class WardrobeWindow : IUiExtension
 
     void DeleteOutfit(string name)
     {
-        if (IsEditing() || !Confirmed($"Click Delete again to delete \"{name}\". NPCs using it keep their gear.")) return;
-        if (ChangeOutfits(list => list.RemoveAll(o => o.Name == name) > 0)) status = $"Outfit \"{name}\" deleted.";
+        if (IsEditing() || !Confirmed($"Click Delete again to delete \"{name}\"{(profiles.Count > 1 ? " from all profiles" : "")}. NPCs using it keep their gear.")) return;
+        if (ChangeOutfits(true, (shared, profiles) =>
+                profiles.Sum(p => p.Outfits.RemoveAll(o => o.IsNamed(name))) + shared.RemoveAll(o => o.IsNamed(name)) > 0)) status = $"Outfit \"{name}\" deleted.";
     }
 
     static UiStyle Style(float r, float g, float b, float a) => new()
@@ -580,7 +603,7 @@ sealed partial class WardrobeWindow : IUiExtension
             panel = LeftPanel.Outfits;
             naming = Naming.None;
         });
-        nameOutfit = ui.RegisterAction("nameOutfit", c => outfitName = c.Text ?? "");
+        nameOutfit = ui.RegisterAction("nameOutfit", c => typedName = c.Text ?? "");
         filterOutfits = ui.RegisterAction("filterOutfits", c => outfitFilter = c.Text ?? "");
         saveOutfit = ui.RegisterAction("saveOutfit", c => SaveOutfit());
         newOutfit = ui.RegisterAction("newOutfit", c => StartNaming(Naming.New, ""));
@@ -603,6 +626,8 @@ sealed partial class WardrobeWindow : IUiExtension
         applyOutfit = ui.RegisterAction("applyOutfit", c => ApplyOutfit(c.Argument));
         chooseOutfit = ui.RegisterAction("chooseOutfit", c => choosingOutfit = !choosingOutfit);
         deleteOutfit = ui.RegisterAction("deleteOutfit", c => DeleteOutfit(c.Argument));
+
+        RegisterProfiles(ui);
 
         ui.Contribute(UiSlots.Overlay, BuildSafely, 0, null);
         TitleMenu.Register(ui, BuildSafely, centeredStyle);
@@ -643,7 +668,7 @@ sealed partial class WardrobeWindow : IUiExtension
     void StartNaming(Naming what, string name)
     {
         naming = what;
-        outfitName = name;
+        typedName = name;
     }
 
     void StartPicking(LeftPanel items)

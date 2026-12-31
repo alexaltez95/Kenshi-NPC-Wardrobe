@@ -146,8 +146,14 @@ sealed partial class WardrobeWindow
         w.Add(Label("nw.title", "NPC In Game Editor", Margin, 8, left.Width));
         w.Add(Button("nw.close", "Close", close, width - Margin - 80, 8, 80, "", centeredStyle));
 
-        switch (selected is null ? LeftPanel.Npcs : panel)
+        // The profile is chosen here, with or without an NPC selected.
+        const int profileWidth = 220;
+        w.Add(Button("nw.profile", Fit("Profile: " + Store.Active, profileWidth), editProfiles,
+            width - Margin - 88 - profileWidth, 8, profileWidth, "", centeredStyle));
+
+        switch (selected is null && panel != LeftPanel.Profiles ? LeftPanel.Npcs : panel)
         {
+            case LeftPanel.Profiles: BuildProfiles(w); break;
             case LeftPanel.Npcs: BuildNpcs(w); break;
             case LeftPanel.Quality: BuildQuality(w); break;
             case LeftPanel.Outfits: BuildOutfits(w); break;
@@ -157,12 +163,13 @@ sealed partial class WardrobeWindow
         if (selected is null)
         {
             w.Add(Label("nw.help", "Pick an NPC from the list.", original.X, ToolbarY, 500));
+            w.Add(Label("nw.status", status, original.X, 70, width - Margin - original.X));
             return window;
         }
 
         var draft = Shown;
         int span = width - Margin - original.X;
-        w.Add(Label("nw.name", Fit((sketch is null ? "" : "Outfit shown on: ") + $"{selected.Name}   [{selected.StringId}]   {FactionsOf(selected)}", span - 90), original.X, 8, span - 90));
+        w.Add(Label("nw.name", Fit((sketch is null ? "" : "Outfit shown on: ") + $"{selected.Name}   [{selected.StringId}]   {FactionsOf(selected)}", span - 96 - profileWidth), original.X, 8, span - 96 - profileWidth));
 
         // The toolbar shares the width of the last three columns.
         var tools = new (string Id, string Text, string Action)[]
@@ -175,6 +182,12 @@ sealed partial class WardrobeWindow
         if (sketch is not null) // an outfit has no NPC options
             tools = tools.Where(t => t.Id is not ("nw.enabled" or "nw.outfits" or "nw.save"))
                 .Append(("nw.saveEdit", "Save outfit", saveOutfit)).Append(("nw.cancelEdit", "Cancel edit", cancelEdit)).ToArray();
+        if (Asking is not null) // nothing else until it is answered
+            tools = new[]
+            {
+                ("nw.saveHere", "This profile only", saveHere), ("nw.saveEverywhere", "All profiles", saveEverywhere),
+                ("nw.cancelSave", "Cancel", cancelSave)
+            };
         int each = (span - 8 * (tools.Length - 1)) / tools.Length;
         for (int i = 0; i < tools.Length; i++)
             w.Add(Button(tools[i].Id, tools[i].Text, tools[i].Action, original.X + i * (each + 8), ToolbarY, each, "", centeredStyle));
@@ -417,7 +430,7 @@ sealed partial class WardrobeWindow
     void BuildNameBox(IList<UiNode> w, string id, string accept, int x, int y, int width)
     {
         w.Add(Label(id + ".label", "Name:", x, y, 48));
-        w.Add(TextBox(id + ".name", outfitName, nameOutfit, x + 50, y, width - 138, 40));
+        w.Add(TextBox(id + ".name", typedName, nameOutfit, x + 50, y, width - 138, 40));
         w.Add(Button(id + ".ok", "OK", accept, x + width - 84, y, 48, "", centeredStyle));
         w.Add(Button(id + ".cancel", "X", cancelName, x + width - 28, y, 28, "", centeredStyle));
     }
@@ -570,7 +583,8 @@ sealed partial class WardrobeWindow
             outfit.ApplyTo(gear);
             gear.Outfit = ""; // to list the contents
             bool open = outfit.Name == openOutfit;
-            var note = "  " + Summary(gear);
+            bool own = IsOwn(outfit);
+            var note = "  " + Summary(gear) + (own ? " *" : "");
             list.Children.Add(Button("nw.outfit." + n++, Fit((open ? "- " : "+ ") + outfit.Name, width - note.Length * 8) + note,
                 showOutfit, 0, y, width, outfit.Name, open ? buttonStyle : rowStyle));
             y += Row;
@@ -596,6 +610,13 @@ sealed partial class WardrobeWindow
                 }
             }
             y += Row;
+            if (own && sharedOutfits.Any(o => o.IsNamed(outfit.Name)))
+            {
+                list.Children.Add(Button("nw.useShared", "Use shared version", useShared, 12, y, width - 12, outfit.Name, centeredStyle));
+                y += Row;
+            }
+            if (own) Line("* Version of this profile only");
+            if (OthersWithOwn(outfit) is { Count: > 0 } names) Line("Own version in: " + string.Join(", ", names));
             Line($"NPCs using it: {Followers(outfit)}");
             Line("Mode: " + outfit.Mode);
             foreach (var (name, items) in Grouped(outfit.Clothing, outfit.Weapons, x => x))

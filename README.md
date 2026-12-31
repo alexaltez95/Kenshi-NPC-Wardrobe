@@ -18,6 +18,7 @@ It was called NPC Wardrobe before. The mod folder, the files and the mod id keep
 - Preview the NPC, turn it around, and try items on before adding them.
 - See a list of the NPCs you have modified, grouped by faction.
 - Saved outfits: store an NPC's clothing, weapons and quality under a name and apply it to others.
+- Profiles: keep several sets of assignments, for different games or to try things out, and switch between them.
 
 ## Requirements
 
@@ -83,9 +84,25 @@ In the **Outfits** panel, click an outfit to open it:
 - **Edit** changes the outfit itself. It is shown on an NPC that uses it, or on the selected NPC as a dummy, without assigning it. Finish with **Save outfit** or **Cancel edit**.
 - **Delete** removes it. NPCs that used it keep their gear.
 
+### Profiles
+
+A profile is a complete set of assignments. One is in use at a time; the button beside **Close** shows which one and opens the list. What you had before profiles is **Default**, which cannot be renamed or deleted.
+
+- **New empty profile** starts with every NPC as the game has it.
+- **Use** switches to a profile. As with any other change, import your save afterwards.
+- **Duplicate** copies a profile and uses the copy. Unsaved changes go to the copy, so you can try something and leave the original alone.
+- **Rename** and **Delete** do just that.
+
+Outfits are shared by all profiles, but a profile can have its own version of one. With more than one profile, **Save outfit** asks where to save it:
+
+- **This profile only** gives this profile its own version, marked with `*` in the **Outfits** panel. The other profiles do not change.
+- **All profiles** changes the shared version and replaces any version of their own that profiles had.
+
+**Use shared version**, in the **Outfits** panel, drops the profile's own version. Renaming or deleting an outfit applies to all profiles.
+
 ## Files
 
-Your assignments are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. Saved outfits are in `outfits.json` in the same folder.
+The assignments of the Default profile are kept in `%LOCALAPPDATA%\Meitou\NpcWardrobe\assignments.json`, outside the save games. In the same folder, `profiles` has one file per profile, `outfits.json` the shared outfits, `settings.json` the profile in use, and `backup-before-profiles` a copy of your files from before the first version with profiles.
 
 ## License
 
