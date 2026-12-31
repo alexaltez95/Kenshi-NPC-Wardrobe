@@ -1,6 +1,8 @@
-# NPC Wardrobe
+# NPC In Game Editor
 
 An in-game editor for MeitouClient (Kenshi) to choose what unique and generic NPCs wear and carry, without FCS.
+
+It was called NPC Wardrobe before. The mod folder, the files and the mod id keep the name `NpcWardrobe`, so existing installs, assignments and outfits keep working.
 
 ## Features
 

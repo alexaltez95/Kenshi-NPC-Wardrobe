@@ -143,7 +143,7 @@ sealed partial class WardrobeWindow
                 new UiLength(-width / 2, 0.5f), new UiLength(-height / 2, 0.5f), null, null)
         };
         var w = window.Children;
-        w.Add(Label("nw.title", "NPC Wardrobe", Margin, 8, left.Width));
+        w.Add(Label("nw.title", "NPC In Game Editor", Margin, 8, left.Width));
         w.Add(Button("nw.close", "Close", close, width - Margin - 80, 8, 80, "", centeredStyle));
 
         switch (selected is null ? LeftPanel.Npcs : panel)

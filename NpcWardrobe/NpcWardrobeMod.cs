@@ -48,7 +48,7 @@ public sealed class NpcWardrobeMod : IMod, IModDataPhase
             new NpcPreview(c.Data, c.Population.Appearances, c.Harmony, originals, c.Log), c.Log);
         c.AddUi(window);
         var keys = Binding.TryParse("N", out var n) ? new[] { n } : Array.Empty<Binding>();
-        c.AddKeyAction("toggle", "NPC Wardrobe: open or close",
+        c.AddKeyAction("toggle", "NPC In Game Editor: open or close",
             _ => window.IsOpen = !window.IsOpen, keys);
 
         c.Log($"NpcWardrobe: {originals.Count} NPCs edited. Folder: {Store.Folder}");
