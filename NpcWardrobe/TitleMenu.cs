@@ -11,17 +11,20 @@ namespace NpcWardrobe;
 // The game neither shows mod windows nor gives mods their keys there, so this patches its internals:
 //   AddScreens          - draws the window over the menu;
 //   UiKey               - the mod's own key, and Esc, which on that menu quits the game without asking;
-//   FillTitleCharacters - draws the preview, which that menu leaves out.
-// Those internals can change between Meitou releases. If they do, the main menu has no button and the editor works in game as always.
+//   FillTitleCharacters - draws the preview, which that menu leaves out;
+//   SidebarNavItem      - adds the editor to Options, under the last page.
+// Those internals can change between Meitou releases. If they do, the main menu has no entry and the editor works in game as always.
 static class TitleMenu
 {
     const string Slot = "npcwardrobe.title"; // only this class lays it out, so other mods' windows stay off the menu
     const string LayerProperty = "ModLayer"; // how the game marks what goes over its screens
 
+    const string OptionsCaption = "NPC editor"; // the menu shows it in capitals
+
     static WardrobeWindow? window;
     static ModKeyAction? key;
     static Action<string> log = _ => { };
-    static bool patched, previewPatched;
+    static bool patched, previewPatched, optionsPatched;
     static bool? wasOnTitle;
 
     delegate object? Reader(object owner);
@@ -33,6 +36,9 @@ static class TitleMenu
     static FieldInfo hostOfTitle = null!, feedOfHost = null!;
     static PropertyInfo charactersOfHost = null!, looksOfFeed = null!, requestsOfCharacters = null!;
     static MethodInfo addRequests = null!, addInstances = null!;
+    static Reader menuOfCanvas = null!, playerOfMenu = null!, pagesOfMenu = null!;
+    static PropertyInfo menuVisible = null!;
+    static MethodInfo drawItem = null!;
 
     // Whether the window is being shown on the main menu, and whether that menu can draw the preview.
     public static bool Showing { get; private set; }
@@ -60,13 +66,23 @@ static class TitleMenu
         {
             log("NpcWardrobe: no preview on the main menu in this Meitou version: " + e.Message);
         }
+        try
+        {
+            if (!optionsPatched) PatchOptions(harmony);
+            optionsPatched = true;
+        }
+        catch (Exception e)
+        {
+            log("NpcWardrobe: not in Options in this Meitou version, so its button is beside it: " + e.Message);
+        }
     }
 
     public static void Register(UiRegistration ui, Func<UiFrameContext, UiNode> build, string buttonStyle)
     {
         ui.Contribute(Slot, build);
+        // Only where the entry inside Options could not be added.
         var open = ui.RegisterAction("openOnTitle", _ => { if (window is not null) window.IsOpen = true; });
-        ui.AddScreenControls("title", "OptionsButton", UiAnchorPlacement.Right, _ => !patched || window is null or { IsOpen: true } ? null
+        ui.AddScreenControls("title", "OptionsButton", UiAnchorPlacement.Right, _ => !patched || optionsPatched || window is null or { IsOpen: true } ? null
             : new UiNode("nw.title.open", UiNodeKind.Button)
             {
                 Text = "NPC EDITOR", Action = open, Style = buttonStyle,
@@ -120,6 +136,35 @@ static class TitleMenu
         addInstances = Need(AccessTools.Method(looksOfFeed.PropertyType, "AddInstances",
             new[] { fill.GetParameters().Single().ParameterType, typeof(System.Numerics.Vector3) }), "AddInstances");
         harmony.Patch(fill, postfix: new HarmonyMethod(typeof(TitleMenu), nameof(AfterFillCharacters)));
+    }
+
+    static void PatchOptions(Harmony harmony)
+    {
+        var game = typeof(UiNode).Assembly;
+        var menu = Need(game.GetType("Meitou.Game.SettingsMenu"), "SettingsMenu");
+        var canvas = Need(AccessTools.Property(menu, "Canvas"), "Canvas").PropertyType;
+        menuOfCanvas = Getter(canvas, "<menu>P");
+        playerOfMenu = Getter(menu, "Player");
+        pagesOfMenu = Getter(menu, "Pages");
+        menuVisible = Need(AccessTools.Property(menu, "Visible"), "Visible");
+        drawItem = Need(AccessTools.Method(canvas, "SidebarNavItem",
+            new[] { typeof(string), typeof(UiRect), typeof(Action), typeof(bool), typeof(string), typeof(bool) }), "SidebarNavItem");
+        harmony.Patch(drawItem, postfix: new HarmonyMethod(typeof(TitleMenu), nameof(AfterSidebarItem)));
+    }
+
+    // Draws one more row, in the menu's own style, after its last page.
+    static void AfterSidebarItem(object __instance, string __0, UiRect __1, bool __5)
+    {
+        if (window is null || __0 == OptionsCaption) return;
+        var menu = menuOfCanvas(__instance)!;
+        if (__0 != ((string[])pagesOfMenu(menu)!)[^1] || !Is(titleOpen, playerOfMenu(menu)!)) return;
+        Action open = () =>
+        {
+            menuVisible.SetValue(menu, false);
+            window.IsOpen = true;
+        };
+        var row = __1 with { Y = __1.Y + __1.Height * 26 / 24 }; // the menu's rows are 24 high, 26 apart
+        drawItem.Invoke(__instance, new object?[] { OptionsCaption, row, open, false, null, __5 });
     }
 
     static bool Is(Reader property, object player) => (bool)property(player)!;

@@ -41,7 +41,7 @@ It was called NPC Wardrobe before. The mod folder, the files and the mod id keep
 
 ## Use
 
-1. Press **N** in game, or **N** or the **NPC EDITOR** button on the main menu.
+1. Press **N** in game, or **N** or **Options > NPC EDITOR** on the main menu.
 2. Pick an NPC, then click **Add clothing** or **Add weapon**. Clicking an item's name only shows it in the preview; the **Add** button of its row assigns it.
 3. Click **Save**.
 4. Import your save or start a new game. No restart is needed, and loading is not enough.
@@ -50,7 +50,7 @@ If an import does not show a change, restart the game and import again.
 
 ### On the main menu
 
-With no game loaded you can edit, save and then import or start a game. **Esc** closes the editor; with the editor closed, it quits the game as usual. The preview and **Randomize** need the main menu style set to Meitou. In a Meitou version whose main menu the mod does not know, the button does not appear and the editor works only in game.
+With no game loaded you can edit, save and then import or start a game. **Esc** closes the editor; with the editor closed, it quits the game as usual. The preview and **Randomize** need the main menu style set to Meitou. In a Meitou version whose main menu the mod does not know, the editor works only in game.
 
 ### Finding NPCs
 
