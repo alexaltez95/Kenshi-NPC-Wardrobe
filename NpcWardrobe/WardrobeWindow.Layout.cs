@@ -458,7 +458,7 @@ sealed partial class WardrobeWindow
     void BuildPreview(IList<UiNode> w, Assignment draft)
     {
         // Only useful if some piece is neither sure nor impossible.
-        bool varies = preview.Available
+        bool varies = preview.Available && (!TitleMenu.Showing || TitleMenu.HasPreview)
             && (draft.Enabled ? chances : Gear.Chances(data, OriginalGear(), new())).Values.Any(c => c is > 0 and < 100);
         var title = Trying is { } item ? "TRYING: " + ItemName(item) : Roll != 0 ? "RANDOM PICK " + rolls
             : preview.CanTurn ? "PREVIEW (drag to turn)" : "PREVIEW";
@@ -468,6 +468,13 @@ sealed partial class WardrobeWindow
         if (!preview.Available)
         {
             w.Add(Label("nw.previewOff", "Not available in this Meitou version", right.X, ListY, right.Width));
+            return;
+        }
+
+        if (TitleMenu.Showing && !TitleMenu.HasPreview)
+        {
+            w.Add(Label("nw.previewOff", "Only while playing, or with the", right.X, ListY, right.Width));
+            w.Add(Label("nw.previewOff2", "Meitou style of the main menu", right.X, ListY + 22, right.Width));
             return;
         }
 

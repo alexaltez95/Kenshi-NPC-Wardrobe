@@ -604,7 +604,10 @@ sealed partial class WardrobeWindow : IUiExtension
         chooseOutfit = ui.RegisterAction("chooseOutfit", c => choosingOutfit = !choosingOutfit);
         deleteOutfit = ui.RegisterAction("deleteOutfit", c => DeleteOutfit(c.Argument));
 
-        ui.Contribute(UiSlots.Overlay, frame =>
+        ui.Contribute(UiSlots.Overlay, BuildSafely, 0, null);
+        TitleMenu.Register(ui, BuildSafely, centeredStyle);
+
+        UiNode BuildSafely(UiFrameContext frame)
         {
             try { return Build(frame.Viewport.Width, frame.Viewport.Height); }
             catch (Exception e)
@@ -613,7 +616,7 @@ sealed partial class WardrobeWindow : IUiExtension
                 log("NpcWardrobe UI: " + e);
                 return new UiNode("nw.error", UiNodeKind.Panel) { Visible = false };
             }
-        }, 0, null);
+        }
     }
 
     void Randomize()
